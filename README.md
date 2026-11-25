@@ -19,8 +19,9 @@ These guides are maintained directly in this repository, outside the patches.
 
 ## Automatic packages
 
-The **Build and publish macOS Server** workflow checks upstream tags daily at
-04:23 UTC. It accepts numeric release tags from **2026.11 onward**, excludes
+The **Build and publish macOS Server** workflow checks upstream tags weekly on
+Mondays at 04:23 UTC (12:23 Hong Kong time). It accepts numeric release tags from
+**2026.11 onward**, excludes
 development/preview suffixes, and builds up to four pending versions per run.
 RStudio currently uses versioned Git tags rather than GitHub Release entries;
 the workflow therefore watches tags. A tag's appearance is the automation's
