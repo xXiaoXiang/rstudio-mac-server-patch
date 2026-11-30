@@ -1,0 +1,8 @@
+{
+  "branch": "server-base",
+  "release_tag_prefix": "server-v",
+  "package_identifier": "org.rstudio.RStudioServer.pkg",
+  "bundle": "/Applications/RStudioServer.app",
+  "manager_bundle": "/Applications/RStudioServerManager.app",
+  "service_api": 1
+}

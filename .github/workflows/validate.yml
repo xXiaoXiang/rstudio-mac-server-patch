@@ -1,4 +1,4 @@
-name: Validate patch automation
+name: Validate independent Manager
 on:
   push:
     branches: [main]
@@ -8,23 +8,24 @@ permissions:
   contents: read
 
 jobs:
-  validate:
+  release-logic:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check release selection and patch integrity
-        run: python3 -m unittest discover -s tests -v
-      - name: Check out the baseline upstream release
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m unittest discover -s tests -p 'test_manager_release.py' -v
+      - name: Check helper shell syntax
+        run: |
+          for script in tools/build-manager.sh manager/helpers/* manager/package/scripts/*; do bash -n "$script"; done
+
+  native-manager:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: rstudio/rstudio
-          ref: v2026.11.0+203
-          path: upstream
-          fetch-depth: 1
           persist-credentials: false
-      - name: Verify patches apply to the baseline release
-        run: python3 tools/release.py apply --source upstream --tag v2026.11.0+203
-      - name: Check shell syntax
-        run: bash -n tools/build-macos.sh
+      - name: Build and package Manager without Server dependencies
+        run: bash tools/build-manager.sh "$(cat manager/VERSION)" dist
+      - run: python3 -m unittest discover -s tests -v

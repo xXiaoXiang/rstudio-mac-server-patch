@@ -4,3 +4,6 @@ upstream/
 __pycache__/
 *.pyc
 .DS_Store
+R_in_conda/
+base-input/
+manager-build-plan.json

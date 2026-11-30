@@ -1,0 +1,40 @@
+#!/bin/bash
+# Copyright (C) 2026 by Posit Software, PBC
+# Licensed under the GNU Affero General Public License, version 3.
+# rserver has already switched to the authenticated user's UID before exec.
+set -e
+SCRIPT_DIR=$(cd "$(/usr/bin/dirname "${BASH_SOURCE[0]}")" && /bin/pwd -P)
+SERVER_BIN=/Applications/RStudioServer.app/Contents/Resources/app/bin
+PREFIX_FILE=/etc/rstudio/shared-conda-prefix
+[ -f "$PREFIX_FILE" ] && [ ! -L "$PREFIX_FILE" ] || {
+ echo 'The shared Conda selection is missing. Ask the administrator to reapply R Environment settings.' >&2; exit 1
+}
+IFS= read -r CONDA_PREFIX < "$PREFIX_FILE"
+[ -x "$CONDA_PREFIX/bin/R" ] && [ -f "$CONDA_PREFIX/conda-meta/history" ] &&
+ [ -d "$CONDA_PREFIX/lib/R/rstudio-library" ] || {
+ echo 'The selected shared Conda environment is unavailable. Mount its volume or choose another R environment.' >&2; exit 1
+}
+export CONDA_PREFIX
+export CONDA_DEFAULT_ENV="${CONDA_PREFIX##*/}"
+export CONDA_SHLVL=1
+export PATH="$CONDA_PREFIX/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+shared_args=()
+SHARED_LIBRARY="$CONDA_PREFIX/lib/R/rstudio-library"
+# Both membership and an explicit library ACL are required. Otherwise preserve
+# the user's ordinary library defaults; selecting R never grants group access.
+if /usr/sbin/dseditgroup -o checkmember -m "$(/usr/bin/id -un)" rstudio >/dev/null 2>&1 &&
+   [ -w "$SHARED_LIBRARY" ]; then
+ export R_LIBS_USER="$SHARED_LIBRARY"
+ export R_LIBS="$R_LIBS_USER"
+ shared_args=("--r-libs-user=$R_LIBS_USER")
+fi
+# SIP may remove DYLD variables when launching a system shell. Restore them
+# here, after the UID switch and immediately before exec of the real rsession.
+export DYLD_FALLBACK_LIBRARY_PATH="$CONDA_PREFIX/lib/R/lib:$CONDA_PREFIX/lib:/usr/local/lib:/usr/lib"
+export DYLD_INSERT_LIBRARIES="$CONDA_PREFIX/lib/R/lib/libR.dylib"
+if [ -x "$CONDA_PREFIX/bin/python" ]; then
+ export RETICULATE_PYTHON="$CONDA_PREFIX/bin/python"
+fi
+# Never source activation hooks or user shell profiles as the server/root.
+# exec preserves the PID tracked by rserver. R startup files remain user-owned.
+exec "$SERVER_BIN/rsession" "$@" "${shared_args[@]}"

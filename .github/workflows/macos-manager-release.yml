@@ -1,0 +1,123 @@
+name: Build and publish macOS Manager
+
+on:
+  push:
+    tags: ['manager-v*']
+  workflow_dispatch:
+    inputs:
+      manager_tag:
+        description: 'Existing manager-vX.Y.Z tag; blank builds the selected branch version'
+        type: string
+        required: false
+      publish:
+        description: 'Publish both installer variants'
+        type: boolean
+        default: false
+  workflow_run:
+    workflows: ['Build and publish macOS Server Base']
+    types: [completed]
+    branches: [main, server-base]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-manager-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.manager_tag || github.ref }}
+          persist-credentials: false
+      - name: Select Manager source and the latest verified Server Base
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+          MANAGER_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.manager_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          args=()
+          if [ "$EVENT_NAME" = workflow_run ]; then args+=(--refresh); fi
+          python3 tools/manager_release.py plan --repository "$TARGET_REPOSITORY" --tag "$MANAGER_TAG" "${args[@]}"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      BUILD_PLAN: ${{ needs.plan.outputs.plan }}
+      PLAN_PATH: manager-build-plan.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ fromJSON(needs.plan.outputs.plan).manager_commit }}
+          persist-credentials: false
+      - name: Write pinned build plan
+        run: python3 -c 'import os,pathlib; pathlib.Path(os.environ["PLAN_PATH"]).write_text(os.environ["BUILD_PLAN"])'
+      - name: Download and verify the completed Server Base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: python3 tools/manager_release.py download --repository "$TARGET_REPOSITORY" --plan "$PLAN_PATH" --output base-input
+      - name: Build only Manager and its small installer
+        if: '!fromJSON(needs.plan.outputs.plan).reuse_manager'
+        env:
+          MANAGER_VERSION: ${{ fromJSON(needs.plan.outputs.plan).manager_version }}
+        run: bash tools/build-manager.sh "$MANAGER_VERSION" dist
+      - name: Reuse the exact published Manager when refreshing a Full installer
+        if: fromJSON(needs.plan.outputs.plan).reuse_manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: python3 tools/manager_release.py download-manager --repository "$TARGET_REPOSITORY" --plan "$PLAN_PATH" --output dist
+      - name: Check Manager helpers and native command generation
+        if: '!fromJSON(needs.plan.outputs.plan).reuse_manager'
+        run: python3 -m unittest discover -s tests -v
+      - name: Compose the full installer without rebuilding Server
+        run: python3 tools/manager_release.py compose --plan "$PLAN_PATH" --base base-input --output dist
+      - name: Record matching sources, provenance and checksums
+        env:
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: python3 tools/manager_release.py record --repository "$TARGET_REPOSITORY" --plan "$PLAN_PATH" --base base-input --output dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manager-installers
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 90
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.count != '0' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      BUILD_PLAN: ${{ needs.plan.outputs.plan }}
+      PLAN_PATH: manager-build-plan.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manager-installers
+          path: dist
+      - name: Verify and publish both installer variants
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 -c 'import os,pathlib; pathlib.Path(os.environ["PLAN_PATH"]).write_text(os.environ["BUILD_PLAN"])'
+          python3 tools/manager_release.py publish --repository "$TARGET_REPOSITORY" --plan "$PLAN_PATH" --output dist
