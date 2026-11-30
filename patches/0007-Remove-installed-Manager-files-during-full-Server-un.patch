@@ -1,7 +1,7 @@
 From e91913f61c117758876ddba66ae64d21027b3ebf Mon Sep 17 00:00:00 2001
 From: Xiang Xiao <baron@XiangdeMBP.bulan>
 Date: Mon, 30 Nov 2026 16:01:39 +0800
-Subject: [PATCH 7/8] Remove installed Manager files during full Server
+Subject: [PATCH 7/9] Remove installed Manager files during full Server
  uninstall
 
 ---

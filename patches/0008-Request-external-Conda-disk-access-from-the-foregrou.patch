@@ -1,7 +1,7 @@
 From bd1eca42e5d91f04df272c9d087962d1cd89524d Mon Sep 17 00:00:00 2001
 From: Xiang Xiao <baron@XiangdeMBP.bulan>
 Date: Mon, 30 Nov 2026 17:03:17 +0800
-Subject: [PATCH 8/8] Request external Conda disk access from the foreground
+Subject: [PATCH 8/9] Request external Conda disk access from the foreground
  service app
 
 ---

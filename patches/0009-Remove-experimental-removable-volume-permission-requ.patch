@@ -1,0 +1,99 @@
+From 8b66fd2a4f864d8bab9e334a3febc077e36e5310 Mon Sep 17 00:00:00 2001
+From: Xiang Xiao <baron@XiangdeMBP.bulan>
+Date: Mon, 30 Nov 2026 17:21:00 +0800
+Subject: [PATCH 9/9] Remove experimental removable-volume permission request
+
+---
+ src/cpp/server/extras/macos/Info.plist.in   |  2 -
+ src/cpp/server/extras/macos/ServerService.m | 62 ---------------------
+ 2 files changed, 64 deletions(-)
+
+diff --git a/src/cpp/server/extras/macos/Info.plist.in b/src/cpp/server/extras/macos/Info.plist.in
+index c94d7481caf3380184b55da1b726744b34ab2615..e8af0815eb16643617fe913f23cfd328e2104163 100644
+--- a/src/cpp/server/extras/macos/Info.plist.in
++++ b/src/cpp/server/extras/macos/Info.plist.in
+@@ -20,7 +20,5 @@
+     <string>13.0</string>
+     <key>NSHighResolutionCapable</key>
+     <true/>
+-    <key>NSRemovableVolumesUsageDescription</key>
+-    <string>RStudio Server needs to read the selected Conda R installation on your external disk to start R sessions.</string>
+ </dict>
+ </plist>
+diff --git a/src/cpp/server/extras/macos/ServerService.m b/src/cpp/server/extras/macos/ServerService.m
+index eb9c8336adf02ed72b46d13f5d105ab6782e10f2..721676d86ccba01db473d50db1d9f9084f48f265 100644
+--- a/src/cpp/server/extras/macos/ServerService.m
++++ b/src/cpp/server/extras/macos/ServerService.m
+@@ -162,72 +162,10 @@ static void showServiceHelp(BOOL managerInstalled)
+ }
+ 
+ 
+-static int requestCondaDiskAccess(void)
+-{
+-   NSApplication *app = [NSApplication sharedApplication];
+-   app.activationPolicy = NSApplicationActivationPolicyRegular;
+-   [app activateIgnoringOtherApps:YES];
+-   NSString *prefix = [[NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix"
+-      encoding:NSUTF8StringEncoding error:nil]
+-      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+-   if (![prefix hasPrefix:@"/Volumes/"] || [prefix.pathComponents containsObject:@".."])
+-   {
+-      NSAlert *alert = [NSAlert new];
+-      alert.messageText = @"Select an external Conda environment first";
+-      alert.informativeText = @"Use R Environment in Manager to save a Conda environment on the external disk, then request Server disk access.";
+-      [alert runModal];
+-      return 1;
+-   }
+-   NSURL *file = [NSURL fileURLWithPath:[prefix stringByAppendingPathComponent:@"bin/R"]];
+-   for (;;)
+-   {
+-      NSAlert *request = [NSAlert new];
+-      request.messageText = @"Request external disk access for RStudio Server";
+-      request.informativeText = [NSString stringWithFormat:
+-         @"RStudioServer.app will read %@ in the foreground so macOS can ask for removable-volume access. Choose Allow if the system asks.\n\nIf macOS remembers an earlier denial, it may not ask again. This checks the foreground app only; restart Server and verify a new R session afterwards.", file.path];
+-      [request addButtonWithTitle:@"Request Access"];
+-      [request addButtonWithTitle:@"Cancel"];
+-      if ([request runModal] != NSAlertFirstButtonReturn) return 2;
+-      NSError *error = nil;
+-      NSFileHandle *handle = [NSFileHandle fileHandleForReadingFromURL:file error:&error];
+-      NSData *data = handle ? [handle readDataUpToLength:1 error:&error] : nil;
+-      [handle closeFile];
+-      BOOL readable = data != nil && error == nil;
+-      NSAlert *result = [NSAlert new];
+-      result.messageText = readable ? @"The foreground app can read the Conda R script"
+-                                    : @"macOS did not allow access to the Conda R script";
+-      result.informativeText = readable
+-         ? @"Stop and start the background Server, then open a new R session. This read does not verify the background service's permission. If it still reports Operation not permitted, use Full Disk Access or an environment on the startup disk."
+-         : [NSString stringWithFormat:@"%@\n\nFiles and Folders may list Removable Volumes after a system request. To allow a new request after a remembered denial, Copy Reset Command and run it in your Terminal, then retry here. That command clears only this app's removable-volume decision; it does not grant access. Full Disk Access is another manual option.", error.localizedDescription ?: @"Unable to read the selected file."];
+-      [result addButtonWithTitle:@"Done"];
+-      [result addButtonWithTitle:@"Open Privacy Settings"];
+-      if (!readable)
+-      {
+-         [result addButtonWithTitle:@"Copy Reset Command"];
+-         [result addButtonWithTitle:@"Retry"];
+-      }
+-      NSModalResponse response = [result runModal];
+-      if (response == NSAlertSecondButtonReturn)
+-         [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+-            @"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"]];
+-      else if (response == NSAlertThirdButtonReturn)
+-      {
+-         [NSPasteboard.generalPasteboard clearContents];
+-         [NSPasteboard.generalPasteboard setString:
+-            @"/usr/bin/tccutil reset SystemPolicyRemovableVolumes org.rstudio.RStudioServer"
+-            forType:NSPasteboardTypeString];
+-      }
+-      else if (response == NSAlertFirstButtonReturn + 3) continue;
+-      return readable ? 0 : 1;
+-   }
+-}
+-
+ int main(int argc, const char *argv[])
+ {
+    @autoreleasepool
+    {
+-      if (argc == 2 && strcmp(argv[1], "--request-conda-disk-access") == 0)
+-         return requestCondaDiskAccess();
+       if (argc == 4 && strcmp(argv[1], "--validate-network") == 0)
+       {
+          NSString *error = RStudioValidateNetwork([NSString stringWithUTF8String:argv[2]], [NSString stringWithUTF8String:argv[3]]);

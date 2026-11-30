@@ -5,40 +5,44 @@
     11
   ],
   "tested_release": "v2026.11.0+203",
-  "revision": 11,
+  "revision": 12,
   "base_commit": "187ef1689bea1e8a4724e478a23ad8d390678d0f",
   "patches": [
     {
       "file": "0001-Default-macOS-dependencies-to-the-native-architectur.patch",
-      "sha256": "04d95ea9c968144b43ec1c8e51663fcf00f1feea4ae04e0cea5b1b55dba2c721"
+      "sha256": "545682b4c609f4039c62a27f8fb23412db37e6be4a1c388116eefb932411035b"
     },
     {
       "file": "0002-Authenticate-macOS-Server-users-through-Open-Directo.patch",
-      "sha256": "51a3fe22e6ada9732e938f7e24dbce15fd47399babfe42ca6ef1ee06672ea746"
+      "sha256": "05d8500fafc65340646fa78f2e8cd5599a3e09dd92306d8b2aa2684769a0b155"
     },
     {
       "file": "0003-Package-an-independent-macOS-Server-Base-with-a-stab.patch",
-      "sha256": "6c3822efce0c1073c96e640257bff8ca2d998ff8d5dee6adcfac3c534f60bcae"
+      "sha256": "0c62c5673a8a2abb4caa8fd9777fb28fab0e644a1d94ea10b2beaecd28ea5a48"
     },
     {
       "file": "0004-Launch-the-independently-updated-Manager-from-one-vi.patch",
-      "sha256": "bd26f6b53710bde9e0320aefa1d0e5544bb472edadc089211ca0a6217d181768"
+      "sha256": "cf328840685203dbfdeed33e05e55fc618bf9cd7683b133983d0dbe84a4f71bd"
     },
     {
       "file": "0005-Check-old-standalone-Manager-before-updating-Server-.patch",
-      "sha256": "e4a05002acec7ff46fcd93435f79e7d7613138e1228023aac9ad2c3d8213bf0e"
+      "sha256": "bfd1287b2eab10622c8b6d3d75fb3029952988c9aabbe643c086beba42a69d60"
     },
     {
       "file": "0006-Show-service-status-and-command-help-when-Manager-is.patch",
-      "sha256": "1229dd739da2c3e18d0fd6273a7590b8f9048ef07630d574ca7b6e81de03ee0d"
+      "sha256": "c153043fa51902f66d85a57d998ff36219a7c656ec2e49e314ab81d2c32decd7"
     },
     {
       "file": "0007-Remove-installed-Manager-files-during-full-Server-un.patch",
-      "sha256": "57051f8075eca69ce03c57c92d59405fe7abbe2c1e3427b3e8298230857cca83"
+      "sha256": "6adc6609ec0f780fdad65e196652cb81a20ebd8c222081003d25efe606f28aaa"
     },
     {
       "file": "0008-Request-external-Conda-disk-access-from-the-foregrou.patch",
-      "sha256": "bd7bf35f9ae4328d048cdd383df1f3b861c26ba90136a0623aa0316c113d6ffe"
+      "sha256": "ca2cc98a34f2b7aa4cac99f201fffdf904f0c7b57fa8032ea55fb9f6b6f5c557"
+    },
+    {
+      "file": "0009-Remove-experimental-removable-volume-permission-requ.patch",
+      "sha256": "f2ff2a49c5e4867c2cc62248e5b459f25bdf56cafda1f6a24987937c314e855f"
     }
   ]
 }
