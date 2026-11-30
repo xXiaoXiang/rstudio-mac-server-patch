@@ -5,28 +5,32 @@
     11
   ],
   "tested_release": "v2026.11.0+203",
-  "revision": 8,
+  "revision": 9,
   "base_commit": "187ef1689bea1e8a4724e478a23ad8d390678d0f",
   "patches": [
     {
       "file": "0001-Default-macOS-dependencies-to-the-native-architectur.patch",
-      "sha256": "614fb2004bd00429214aa966b10a9f8ec0d3eed867b2e53d8922aa19721a8bcc"
+      "sha256": "885c386f5fd408ecd11aa369ed8c3617458bc41892616cd9a92d9b5f1be2f79e"
     },
     {
       "file": "0002-Authenticate-macOS-Server-users-through-Open-Directo.patch",
-      "sha256": "94d1f24452c9e1078f759b65c3bed77880bee7b835115eb7d954912e281e11e5"
+      "sha256": "e55aabbc5621335330d4bf027175d888898870082579df66c70b387a5e088c65"
     },
     {
       "file": "0003-Package-an-independent-macOS-Server-Base-with-a-stab.patch",
-      "sha256": "95ee8eb428ab917f4c9cdc2d43c07b27ac5b21e8e14ed6111b40db79de389582"
+      "sha256": "b5222b7ed0f380de577483673254360c74f70291a5c1d4b734a8b47e2be88429"
     },
     {
       "file": "0004-Launch-the-independently-updated-Manager-from-one-vi.patch",
-      "sha256": "bedfabcf1805e2371bd918379017e74abfaf0f16e5f4cea73f087c3038bc41a3"
+      "sha256": "652d3b1271417a14b3e65c0fbb3f8cf6ceb57994912e4a0de4bd7eb7be23c5b8"
     },
     {
       "file": "0005-Check-old-standalone-Manager-before-updating-Server-.patch",
-      "sha256": "e841b67d2ae65f3b82154d29fb8de661c1cb1448a178225f192f7e806245b6c0"
+      "sha256": "cc9da015f0d3ff6b86d100db6721af76c15d2f59c2ed1533e11e535b6bb4df53"
+    },
+    {
+      "file": "0006-Show-service-status-and-command-help-when-Manager-is.patch",
+      "sha256": "dd265e1a8f81fcdfd146398ac4c20a212d96c8f383beeb5fb054e7ec283cae15"
     }
   ]
 }

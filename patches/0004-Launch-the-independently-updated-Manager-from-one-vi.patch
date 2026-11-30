@@ -1,7 +1,7 @@
 From cf8cc739fc530d64624eb77b3cd2ca11623c177d Mon Sep 17 00:00:00 2001
 From: Xiang Xiao <baron@XiangdeMBP.bulan>
 Date: Mon, 30 Nov 2026 15:06:48 +0800
-Subject: [PATCH 4/5] Launch the independently updated Manager from one visible
+Subject: [PATCH 4/6] Launch the independently updated Manager from one visible
  Server app
 
 ---

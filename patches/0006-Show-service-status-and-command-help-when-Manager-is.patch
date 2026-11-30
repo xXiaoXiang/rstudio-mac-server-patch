@@ -1,0 +1,161 @@
+From 2b8d8f264a96860a43aa1a77004451bea75fd390 Mon Sep 17 00:00:00 2001
+From: Xiang Xiao <baron@XiangdeMBP.bulan>
+Date: Mon, 30 Nov 2026 15:29:30 +0800
+Subject: [PATCH 6/6] Show service status and command help when Manager is
+ unavailable
+
+---
+ src/cpp/server/extras/macos/ServerService.m | 119 ++++++++++++++++++--
+ 1 file changed, 108 insertions(+), 11 deletions(-)
+
+diff --git a/src/cpp/server/extras/macos/ServerService.m b/src/cpp/server/extras/macos/ServerService.m
+index 4c9a7d861eb5b17bd3a19e84a60940183708ab32..721676d86ccba01db473d50db1d9f9084f48f265 100644
+--- a/src/cpp/server/extras/macos/ServerService.m
++++ b/src/cpp/server/extras/macos/ServerService.m
+@@ -5,6 +5,8 @@
+ #include <arpa/inet.h>
+ #include <stdio.h>
+ #include <string.h>
++#include <libproc.h>
++#include <stdlib.h>
+ static SMAppService *serverService(void)
+ {
+    return [SMAppService daemonServiceWithPlistName:@"com.rstudio.launchd.rserver.plist"];
+@@ -59,6 +61,105 @@ static BOOL disableService(NSError **error)
+    return nil;
+ }
+ 
++static NSString *startupStatus(void)
++{
++   switch (serverService().status)
++   {
++      case SMAppServiceStatusEnabled: return @"enabled";
++      case SMAppServiceStatusRequiresApproval: return @"approval-required";
++      case SMAppServiceStatusNotFound: return @"not-found";
++      default: return @"disabled";
++   }
++}
++
++static NSString *processStatus(void)
++{
++   NSString *server = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Resources/app/bin/rserver"];
++   int count = proc_listallpids(NULL, 0);
++   if (count <= 0) return @"unavailable";
++   size_t capacity = (size_t)count + 64;
++   pid_t *pids = calloc(capacity, sizeof(pid_t));
++   if (!pids) return @"unavailable";
++   count = proc_listallpids(pids, (int)(capacity * sizeof(pid_t)));
++   BOOL running = NO;
++   for (int i = 0; i < count && (size_t)i < capacity; ++i)
++   {
++      char path[PROC_PIDPATHINFO_MAXSIZE];
++      if (proc_pidpath(pids[i], path, sizeof(path)) > 0 &&
++          [server isEqualToString:[NSString stringWithUTF8String:path]])
++      { running = YES; break; }
++   }
++   free(pids);
++   return count < 0 ? @"unavailable" : (running ? @"running (HTTP readiness is not checked)" : @"not running");
++}
++
++static NSString *serviceHelp(void)
++{
++   return [NSString stringWithFormat:
++      @"# Server process: %@\n# Automatic startup: %@\n\n"
++       "# Run commands individually in your own Terminal. sudo requests your administrator password there.\n\n"
++       "# Inspect automatic startup (separate from the running state)\n"
++       "/Applications/RStudioServer.app/Contents/MacOS/RStudioServer --service-status\n\n"
++       "# Enable automatic startup\n"
++       "sudo /Applications/RStudioServer.app/Contents/MacOS/RStudioServer --enable-service\n"
++       "# If approval-required is reported (exit 3), allow RStudio Server in\n"
++       "# System Settings > General > Login Items & Extensions.\n"
++       "# Then start the service and check the URL below.\n\n"
++       "# Disable automatic startup (also unregisters/stops the service)\n"
++       "sudo /Applications/RStudioServer.app/Contents/MacOS/RStudioServer --disable-service\n\n"
++       "# Inspect the launchd job\n"
++       "/Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server status\n\n"
++       "# Start / stop / restart the background service\n"
++       "sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server start\n"
++       "sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server stop\n"
++       "sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server restart\n\n"
++       "# Validate configuration and check HTTP (default address/port)\n"
++       "/Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server check-config\n"
++       "curl -I http://127.0.0.1:8787/\n\n"
++       "# Manual start does not enable startup at boot. Pending macOS approval may prevent starting; approve the background item first.\n",
++       processStatus(), startupStatus()];
++}
++
++static void showServiceHelp(BOOL managerInstalled)
++{
++   NSApplication *app = [NSApplication sharedApplication];
++   app.activationPolicy = NSApplicationActivationPolicyRegular;
++   for (;;)
++   {
++      NSAlert *alert = [NSAlert new];
++      alert.messageText = managerInstalled ? @"RStudio Server Manager could not start" : @"RStudio Server Manager is not installed";
++      alert.informativeText = [NSString stringWithFormat:
++         @"Install RStudioServerManager.pkg for the management interface. Server process: %@. Automatic startup: %@.\n%@",
++         processStatus(), startupStatus(),
++         [startupStatus() isEqualToString:@"approval-required"]
++            ? @"macOS is waiting for background-item approval. Allow RStudio Server in System Settings > General > Login Items & Extensions."
++            : @"The Server can be managed using the commands below."];
++      NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 720, 310)];
++      scroll.hasVerticalScroller = YES;
++      scroll.hasHorizontalScroller = YES;
++      NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 1050, 900)];
++      text.editable = NO;
++      text.richText = NO;
++      text.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
++      text.string = serviceHelp();
++      scroll.documentView = text;
++      alert.accessoryView = scroll;
++      [alert addButtonWithTitle:@"Close"];
++      [alert addButtonWithTitle:@"Copy Commands"];
++      [alert addButtonWithTitle:@"Open Login Items Settings"];
++      [alert addButtonWithTitle:@"Refresh Status"];
++      [app activateIgnoringOtherApps:YES];
++      NSModalResponse response = [alert runModal];
++      if (response == NSAlertFirstButtonReturn) return;
++      if (response == NSAlertSecondButtonReturn)
++      {
++         [NSPasteboard.generalPasteboard clearContents];
++         [NSPasteboard.generalPasteboard setString:text.string forType:NSPasteboardTypeString];
++      }
++      else if (response == NSAlertThirdButtonReturn)
++         [SMAppService openSystemSettingsLoginItems];
++   }
++}
+ 
+ 
+ int main(int argc, const char *argv[])
+@@ -73,13 +174,12 @@ int main(int argc, const char *argv[])
+       }
+       if (argc == 2 && strcmp(argv[1], "--service-status") == 0)
+       {
+-         switch (serverService().status)
+-         {
+-            case SMAppServiceStatusEnabled: puts("enabled"); break;
+-            case SMAppServiceStatusRequiresApproval: puts("approval-required"); break;
+-            case SMAppServiceStatusNotFound: puts("not-found"); break;
+-            default: puts("disabled"); break;
+-         }
++         puts(startupStatus().UTF8String);
++         return 0;
++      }
++      if (argc == 2 && strcmp(argv[1], "--service-help") == 0)
++      {
++         puts(serviceHelp().UTF8String);
+          return 0;
+       }
+       if (argc == 2 && strcmp(argv[1], "--version") == 0)
+@@ -115,10 +215,7 @@ int main(int argc, const char *argv[])
+          NSError *error = nil;
+          if ([task launchAndReturnError:&error]) return 0;
+       }
+-      NSAlert *alert = [NSAlert new];
+-      alert.messageText = @"RStudio Server Manager is not installed";
+-      alert.informativeText = @"Install RStudioServerManager.pkg to add the management interface. The Server runs independently in the background.";
+-      [alert runModal];
++      showServiceHelp([NSFileManager.defaultManager isExecutableFileAtPath:manager]);
+    }
+    return 0;
+ }
