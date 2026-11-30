@@ -34,6 +34,23 @@ class ReleasePlanningTests(unittest.TestCase):
         existing[0]["draft"] = True
         self.assertEqual(len(release.plan(tags, existing, 1, (2026, 11))), 1)
 
+    def test_force_rebuild_includes_published_and_new_releases(self):
+        tags = [{"name": name} for name in ("v2026.11.1+204", "v2026.11.0+203")]
+        existing = [{"tag_name": "v2026.11.0+203", "draft": False,
+                     "body": "<!-- macos-patch-revision: 3 -->"}]
+        planned = release.plan(tags, existing, 3, (2026, 11), rebuild_all=True)
+        self.assertEqual([item["tag"] for item in planned],
+                         ["v2026.11.0+203", "v2026.11.1+204"])
+        self.assertEqual([item["make_latest"] for item in planned], [False, True])
+
+    def test_force_rebuild_respects_explicit_tag_and_batch_limit(self):
+        tags = [{"name": "v2026.11.0+" + str(number)} for number in range(1, 7)]
+        existing = [{"tag_name": entry["name"], "draft": False,
+                     "body": "<!-- macos-patch-revision: 3 -->"} for entry in tags]
+        self.assertEqual(len(release.plan(tags, existing, 3, (2026, 11), rebuild_all=True)), 4)
+        planned = release.plan(tags, existing, 3, (2026, 11), "v2026.11.0+2", rebuild_all=True)
+        self.assertEqual([item["tag"] for item in planned], ["v2026.11.0+2"])
+
     def test_stable_names_and_explicit_rebuild(self):
         item = release.Release.parse("v2026.11.0+203").item(7)
         self.assertEqual(item["package"], "RStudioServer-2026.11.0-203-arm64.pkg")
