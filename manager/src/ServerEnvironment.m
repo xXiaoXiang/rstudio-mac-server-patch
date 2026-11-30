@@ -130,7 +130,7 @@ static NSString *quote(NSString *value)
 {
    NSAlert *alert = [NSAlert new];
    alert.messageText = @"macOS blocked the administrator operation";
-   alert.informativeText = @"Manager and its administrator shell can have separate disk permissions. Choosing a folder does not grant the administrator shell access.\n\n1. Copy the command and open Terminal, then paste and run it. Allow Terminal to access the external disk if macOS asks.\n\n2. If Terminal is denied, open Privacy Settings → Files and Folders → Terminal and enable Removable Volumes if listed. Restart Terminal if requested.\n\nRStudioServer also needs access to the disk for Server sessions. You can enable its Removable Volumes access separately if listed.\n\nConda/R may be owned by root or a macOS administrator; other users must not be able to replace its code.";
+   alert.informativeText = @"Manager and its administrator shell can have separate disk permissions. Choosing a folder does not grant the administrator shell access.\n\n1. Copy the command and open Terminal, then paste and run it. Allow Terminal to access the external disk if macOS asks.\n\n2. If Terminal is denied, open Privacy Settings → Files and Folders → Terminal and enable Removable Volumes if listed. Restart Terminal if requested.\n\nRStudioServer also needs access to the disk for Server sessions. You can enable its Removable Volumes access separately if listed.";
    NSButton *copy = [alert addButtonWithTitle:@"Copy Command & Open Terminal"];
    copy.enabled = self.retryArguments.count > 0;
    [alert addButtonWithTitle:@"Open Privacy Settings"];

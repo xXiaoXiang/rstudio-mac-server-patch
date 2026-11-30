@@ -50,28 +50,6 @@ secureDir() {
  local mode=$(/usr/bin/stat -f '%Lp' "$1")
  (( (8#$mode & 0022) == 0 )) || fail "Directory must not be group/world-writable: $1"
 }
-administratorOwnsPath() {
- local uid owner
- uid=$(/usr/bin/stat -f '%u' "$1") || return 1
- [ "$uid" = 0 ] && return 0
- owner=$(/usr/bin/id -nu "$uid") || return 1
- /usr/sbin/dseditgroup -o checkmember -m "$owner" admin >/dev/null 2>&1
-}
-adminControlledPath() {
- local path="$1" kind="$2" mode
- if [ "$kind" = directory ]; then
-  [ -d "$path" ] && [ ! -L "$path" ] || { fail "Expected a regular directory: $path"; return 1; }
- else
-  [ -f "$path" ] && [ ! -L "$path" ] || { fail "Expected a regular file: $path"; return 1; }
- fi
- administratorOwnsPath "$path" || {
-  fail "Conda/R $kind must be owned by root or a macOS administrator (admin group): $path"; return 1
- }
- mode=$(/usr/bin/stat -f '%Lp' "$path") || return 1
- (( (8#$mode & 0022) == 0 )) || {
-  fail "Conda/R $kind must not be group/world-writable: $path (mode $mode). Administrator ownership is allowed, but other users must not be able to replace R or Conda code."; return 1
- }
-}
 lockSettings() {
  requireRoot
  secureDir "$CONFIG_DIR"
@@ -79,26 +57,11 @@ lockSettings() {
   { fail 'Another Conda operation is running. Inspect /etc/rstudio/.conda-lock after an interrupted operation.'; return 1; }
  trap '/bin/rmdir "$CONFIG_DIR/.conda-lock"' EXIT
 }
-secureAncestry() {
- local dir
- dir=$(resolveDirectory "$1") || return 1
- while :; do
-  adminControlledPath "$dir" directory
-  [ "$dir" = / ] && break
-  dir=$(/usr/bin/dirname "$dir")
- done
-}
 condaTool() {
  validPath "$1"
  [ -x "$1" ] && [ "${1##*/}" = conda ] || { fail 'Select the conda executable inside a Miniforge, Miniconda or Anaconda base installation.'; return 1; }
  CONDA_TOOL="$1"
  CONDA_BASE=$(resolveDirectory "$(/usr/bin/dirname "$1")/..") || return 1
- # Administrator-managed base is required before executing it with authority.
- secureAncestry "$CONDA_BASE"
- adminControlledPath "$CONDA_BASE/bin" directory
- adminControlledPath "$CONDA_BASE/lib" directory
- adminControlledPath "$CONDA_BASE/pkgs" directory
- adminControlledPath "$CONDA_BASE/bin/conda" file
 }
 runConda() {
  # Do not load the invoking user's ~/.condarc, plugins or shell initialization.
@@ -113,8 +76,6 @@ managedPrefix() {
  secureDir "$MANAGED_ROOT"
  [ -f "$PREFIX/.rstudio-managed-conda" ] && [ ! -L "$PREFIX" ] ||
   { fail 'Only environments created by this manager can be modified or deleted.'; return 1; }
- secureDir "$PREFIX"
- secureFile "$PREFIX/.rstudio-managed-conda"
 }
 checkNotSelected() {
  if [ -f "$SELECTION" ] && [ "$(cat "$SELECTION")" = "$PREFIX" ]; then
@@ -128,18 +89,8 @@ validateEnvironment() {
  [ "$PREFIX" != / ] && [ -f "$PREFIX/conda-meta/history" ] &&
  [ -x "$PREFIX/bin/R" ] && [ -f "$PREFIX/lib/R/lib/libR.dylib" ] ||
   { fail "Choose the environment folder containing conda-meta/history and bin/R (for example, /opt/conda/envs/shared-r), not the parent envs folder: $PREFIX"; return 1; }
- secureAncestry "$PREFIX"
- adminControlledPath "$PREFIX/bin" directory
- adminControlledPath "$PREFIX/lib" directory
- adminControlledPath "$PREFIX/lib/R" directory
- adminControlledPath "$PREFIX/lib/R/library" directory
- adminControlledPath "$PREFIX/lib/R/etc" directory
- adminControlledPath "$PREFIX/lib/R/lib" directory
- adminControlledPath "$PREFIX/bin/R" file
- adminControlledPath "$PREFIX/lib/R/lib/libR.dylib" file
  /usr/bin/lipo -verify_arch arm64 "$PREFIX/lib/R/lib/libR.dylib" || return 1
- # R discovery runs this script before rserver drops privileges. It and the
- # Conda-managed package library must remain administrator-controlled.
+ # Confirm that the selected R reports the expected home.
  local home
  home=$(/usr/bin/env -i PATH="$PREFIX/bin:/usr/bin:/bin" HOME=/var/empty \
   R_ENVIRON_USER=/dev/null R_PROFILE_USER=/dev/null "$PREFIX/bin/R" RHOME)
@@ -149,7 +100,6 @@ prepareLibrary() {
  local lib="$PREFIX/lib/R/rstudio-library"
  [ ! -L "$lib" ] || { fail 'Refusing a symlink for the shared R package library.'; return 1; }
  if [ ! -d "$lib" ]; then /usr/bin/install -d -o root -g wheel -m 755 "$lib"; fi
- secureDir "$lib"
  # Creating/selecting R does not grant shared writes. Administrators can
  # opt in through Admin Info > Shared R Library Help using the rstudio group.
 }

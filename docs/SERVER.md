@@ -191,7 +191,7 @@ Open **R Environment…** in the manager to select one Conda environment for eve
 Server user. The Server continues to run as one authenticated service; each R
 session still runs under its user's UID and private home.
 
-**Use Conda R** accepts an existing administrator-owned arm64 Conda
+**Use Conda R** accepts an existing arm64 Conda
 environment containing R. Miniforge, Miniconda and Anaconda environments use the
 same prefix layout. Choose the environment folder, not its R executable. Paths
 must not contain whitespace or shell metacharacters. **Use System R** restores
@@ -233,12 +233,11 @@ starting the Server when they contain the selected environment.
 ### Create and manage environments
 
 Set **Conda executable** to the base installation's `bin/conda`, for example
-`/opt/conda/bin/conda`. The base, selected R environment and their code paths may be owned by root or
-a member of the macOS admin group. Their directories and resolved parent paths
-must not be group/world-writable. Ordinary non-administrator-owned code is
-rejected because R discovery and Conda operations can run with elevated privileges.
-Configuration, installation records and Manager-created shared-library directories
-retain their separate root-ownership requirements.
+`/opt/conda/bin/conda`. Manager checks the executable, environment structure, arm64 R library and reported
+R home. It does not enforce Conda/R ownership, group membership, or write modes
+on the environment or its parent directories. Selecting an environment does not
+change those permissions. System configuration and installation records retain
+their existing protections.
 
 Enter a managed environment name and numeric R/Python versions, then choose
 **Create Environment**. New environments are created under
@@ -273,10 +272,6 @@ separate macOS privacy identity (authtrampoline in the observed failure), so
 RStudioServer's own disk grant may not fix operations in Manager. **Retry** is
 available after changing access, and the help can be opened at the bottom of the
 R Environment window. Disk grants do not change file ownership or write modes.
-An administrator-owned environment is accepted, but a group/world-writable
-ancestor such as a volume root with mode 775 is still reported by its exact path.
-Review that path's sharing needs before changing its permissions; Manager does
-not automatically change permissions on your disk.
 
 The manager requests administrator authorization and keeps its window responsive
 while Conda solves/downloads packages. Conda operations use a clean environment,
