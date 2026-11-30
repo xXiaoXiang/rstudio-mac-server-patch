@@ -111,7 +111,11 @@ sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/uninstall-rstudi
 
 This removes the Base app, service registration and installer-owned service identity.
 User accounts/homes, modified or pre-existing settings, logs and database are
-preserved. Manager files have a separate receipt under `/Library/Application Support`. If you selected Conda R, use
+preserved. Full uninstall also removes installed Manager files from
+`/Library/Application Support/RStudioServer/Manager` and forgets its receipt.
+Extra administrator-added files are retained; empty support directories are removed.
+Shared Conda environments and R package libraries are preserved. Service-only
+removal retains Manager. If you selected Conda R, use
 **Use System R** before removing Manager because that R selection uses Manager's
 session launcher. Removing or updating Manager does not uninstall Base.
 
@@ -370,7 +374,11 @@ The uninstaller unregisters/stops the LaunchDaemon,
 removes only the service user/group created by this installer (checking their
 identities), removes unchanged installer-created PAM/default configuration,
 removes empty installer-created directories, forgets the package receipt and
-removes /Applications/RStudioServer.app. It preserves pre-existing or modified
+removes /Applications/RStudioServer.app. It also removes Manager's executable,
+helpers, license and installation marker from its Application Support directory,
+including installations of older Manager packages identified by their receipt.
+It preserves additional administrator files and shared Conda environments.
+It preserves pre-existing or modified
 configuration, end-user accounts and homes, logs, database, backups and account
 management records. Retained standard Server data/log directories become
 root-owned/private before the installer-owned service identity is removed.

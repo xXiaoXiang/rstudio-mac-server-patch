@@ -16,3 +16,4 @@ install(TARGETS rstudio-server-manager RUNTIME DESTINATION "/Library/Application
 install(PROGRAMS helpers/rstudio-server-users helpers/rstudio-server-conda helpers/rsession-conda
    DESTINATION "/Library/Application Support/RStudioServer/Manager/bin")
 install(FILES ../COPYING DESTINATION "/Library/Application Support/RStudioServer/Manager/Resources")
+install(FILES MANAGER-OWNED DESTINATION "/Library/Application Support/RStudioServer/Manager" RENAME .rstudio-manager-owned)
