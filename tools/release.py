@@ -239,12 +239,16 @@ def publish_command(args):
     records = gh_pages("repos/" + args.repository + "/releases?per_page=100")
     current = next((record for record in records if record["tag_name"] == item["release_tag"]), None)
     if current is None:
-        command(["gh", "release", "create", item["release_tag"], "--repo", args.repository,
-                 "--target", args.commit, "--title", "RStudio Server " + release.version
-                 + " for macOS arm64",
-                 "--notes-file", str(output / "RELEASE-NOTES.md"), "--draft"])
-        current = next(record for record in gh_pages("repos/" + args.repository
-            + "/releases?per_page=100") if record["tag_name"] == item["release_tag"])
+        # The release-list API can lag behind a successful create. Use the
+        # create response directly instead of immediately listing it again.
+        payload = {"tag_name": item["release_tag"], "target_commitish": args.commit,
+                   "name": "RStudio Server " + release.version + " for macOS arm64",
+                   "body": (output / "RELEASE-NOTES.md").read_text(), "draft": True}
+        current = json.loads(subprocess.check_output(
+            ["gh", "api", "--method", "POST", "repos/" + args.repository + "/releases",
+             "--input", "-"], input=json.dumps(payload), text=True))
+        if current.get("tag_name") != item["release_tag"] or not current.get("id"):
+            raise ValueError("Release creation returned an unexpected tag or missing ID")
     # Check all build artifacts above, but attach only the completed installer.
     expected_digest = "sha256:" + digest(output / item["package"])
     existing_asset = next((asset for asset in current.get("assets", [])

@@ -104,7 +104,7 @@ class ReleasePlanningTests(unittest.TestCase):
 
 
 class PublishingTests(unittest.TestCase):
-    def run_publish(self, remote_digest):
+    def run_publish(self, remote_digest, new_release=False):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             package = output / "RStudioServer-2026.11.0-203-arm64.pkg"
@@ -120,16 +120,32 @@ class PublishingTests(unittest.TestCase):
             response = subprocess.CompletedProcess([], 0, '{"draft":false}', "")
             args = SimpleNamespace(tag="v2026.11.0+203", output=output,
                 repository="example/patches", commit="abc123", latest=True)
+            records = [] if new_release else [{
+                "id": 123, "tag_name": "v2026.11.0+203", "draft": True}]
+            responses = ([json.dumps({"id": 456, "tag_name": args.tag, "draft": True}),
+                          json.dumps(uploaded)] if new_release else None)
             with patch.object(release, "command") as command, \
-                 patch.object(release, "gh_pages", return_value=[{
-                     "id": 123, "tag_name": "v2026.11.0+203", "draft": True}]), \
+                 patch.object(release, "gh_pages", return_value=records) as pages, \
                  patch.object(release.subprocess, "run", return_value=response), \
-                 patch.object(release.subprocess, "check_output", return_value=json.dumps(uploaded)):
+                 patch.object(release.subprocess, "check_output", return_value=json.dumps(uploaded),
+                              side_effect=responses) as check_output:
                 if remote_digest:
                     with self.assertRaisesRegex(ValueError, "digest"):
                         release.publish_command(args)
                 else:
                     release.publish_command(args)
+                if new_release:
+                    pages.assert_called_once()
+                    created = check_output.call_args_list[0]
+                    self.assertEqual(created.args[0], ["gh", "api", "--method", "POST",
+                        "repos/example/patches/releases", "--input", "-"])
+                    payload = json.loads(created.kwargs["input"])
+                    self.assertEqual(payload["tag_name"], args.tag)
+                    self.assertEqual(payload["target_commitish"], args.commit)
+                    self.assertEqual(payload["body"], (output / "RELEASE-NOTES.md").read_text())
+                    self.assertTrue(payload["draft"])
+                    self.assertEqual(check_output.call_args_list[1].args[0][-1],
+                                     "repos/example/patches/releases/456")
                 return [call.args[0] for call in command.call_args_list]
 
     def test_publish_uploads_only_pkg_and_preserves_existing_tag(self):
@@ -145,6 +161,11 @@ class PublishingTests(unittest.TestCase):
     def test_bad_uploaded_digest_prevents_tag_update_and_publication(self):
         calls = self.run_publish("sha256:" + "0" * 64)
         self.assertEqual(len(calls), 1)
+
+    def test_new_draft_uses_create_response_when_release_list_is_stale(self):
+        calls = self.run_publish(None, new_release=True)
+        self.assertEqual(calls[0][:3], ["gh", "release", "upload"])
+        self.assertEqual(calls[1][:3], ["gh", "release", "edit"])
 
 
 if __name__ == "__main__":
