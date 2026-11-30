@@ -50,6 +50,28 @@ secureDir() {
  local mode=$(/usr/bin/stat -f '%Lp' "$1")
  (( (8#$mode & 0022) == 0 )) || fail "Directory must not be group/world-writable: $1"
 }
+administratorOwnsPath() {
+ local uid owner
+ uid=$(/usr/bin/stat -f '%u' "$1") || return 1
+ [ "$uid" = 0 ] && return 0
+ owner=$(/usr/bin/id -nu "$uid") || return 1
+ /usr/sbin/dseditgroup -o checkmember -m "$owner" admin >/dev/null 2>&1
+}
+adminControlledPath() {
+ local path="$1" kind="$2" mode
+ if [ "$kind" = directory ]; then
+  [ -d "$path" ] && [ ! -L "$path" ] || { fail "Expected a regular directory: $path"; return 1; }
+ else
+  [ -f "$path" ] && [ ! -L "$path" ] || { fail "Expected a regular file: $path"; return 1; }
+ fi
+ administratorOwnsPath "$path" || {
+  fail "Conda/R $kind must be owned by root or a macOS administrator (admin group): $path"; return 1
+ }
+ mode=$(/usr/bin/stat -f '%Lp' "$path") || return 1
+ (( (8#$mode & 0022) == 0 )) || {
+  fail "Conda/R $kind must not be group/world-writable: $path (mode $mode). Administrator ownership is allowed, but other users must not be able to replace R or Conda code."; return 1
+ }
+}
 lockSettings() {
  requireRoot
  secureDir "$CONFIG_DIR"
@@ -61,7 +83,7 @@ secureAncestry() {
  local dir
  dir=$(resolveDirectory "$1") || return 1
  while :; do
-  secureDir "$dir"
+  adminControlledPath "$dir" directory
   [ "$dir" = / ] && break
   dir=$(/usr/bin/dirname "$dir")
  done
@@ -72,11 +94,11 @@ condaTool() {
  CONDA_TOOL="$1"
  CONDA_BASE=$(resolveDirectory "$(/usr/bin/dirname "$1")/..") || return 1
  # Administrator-managed base is required before executing it with authority.
- secureDir "$CONDA_BASE"
- secureDir "$CONDA_BASE/bin"
- secureDir "$CONDA_BASE/lib"
- secureDir "$CONDA_BASE/pkgs"
- secureFile "$CONDA_BASE/bin/conda"
+ secureAncestry "$CONDA_BASE"
+ adminControlledPath "$CONDA_BASE/bin" directory
+ adminControlledPath "$CONDA_BASE/lib" directory
+ adminControlledPath "$CONDA_BASE/pkgs" directory
+ adminControlledPath "$CONDA_BASE/bin/conda" file
 }
 runConda() {
  # Do not load the invoking user's ~/.condarc, plugins or shell initialization.
@@ -107,14 +129,14 @@ validateEnvironment() {
  [ -x "$PREFIX/bin/R" ] && [ -f "$PREFIX/lib/R/lib/libR.dylib" ] ||
   { fail "Choose the environment folder containing conda-meta/history and bin/R (for example, /opt/conda/envs/shared-r), not the parent envs folder: $PREFIX"; return 1; }
  secureAncestry "$PREFIX"
- secureDir "$PREFIX/bin"
- secureDir "$PREFIX/lib"
- secureDir "$PREFIX/lib/R"
- secureDir "$PREFIX/lib/R/library"
- secureDir "$PREFIX/lib/R/etc"
- secureDir "$PREFIX/lib/R/lib"
- secureFile "$PREFIX/bin/R"
- secureFile "$PREFIX/lib/R/lib/libR.dylib"
+ adminControlledPath "$PREFIX/bin" directory
+ adminControlledPath "$PREFIX/lib" directory
+ adminControlledPath "$PREFIX/lib/R" directory
+ adminControlledPath "$PREFIX/lib/R/library" directory
+ adminControlledPath "$PREFIX/lib/R/etc" directory
+ adminControlledPath "$PREFIX/lib/R/lib" directory
+ adminControlledPath "$PREFIX/bin/R" file
+ adminControlledPath "$PREFIX/lib/R/lib/libR.dylib" file
  /usr/bin/lipo -verify_arch arm64 "$PREFIX/lib/R/lib/libR.dylib" || return 1
  # R discovery runs this script before rserver drops privileges. It and the
  # Conda-managed package library must remain administrator-controlled.

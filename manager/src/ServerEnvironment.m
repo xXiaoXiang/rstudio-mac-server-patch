@@ -119,7 +119,7 @@ static NSString *quote(NSString *value)
    panel.canChooseDirectories = YES;
    panel.canChooseFiles = NO;
    panel.canCreateDirectories = NO;
-   panel.prompt = @"Allow Access";
+   panel.prompt = @"Select Environment";
    if (self.prefix.stringValue.length)
       panel.directoryURL = [NSURL fileURLWithPath:self.prefix.stringValue isDirectory:YES];
    panel.message = @"Select the Conda environment folder containing bin/R and conda-meta.";
@@ -129,29 +129,29 @@ static NSString *quote(NSString *value)
 - (void)diskAccessHelp:(id)sender
 {
    NSAlert *alert = [NSAlert new];
-   alert.messageText = @"Allow access to the Conda disk";
-   alert.informativeText = @"1. Choose the environment folder to allow Manager to access it. Respond Allow if macOS asks.\n\n2. If access was previously denied, open Privacy Settings → Files and Folders → RStudioServer and enable Removable Volumes. Quit and reopen the app if requested.\n\n3. Retry the operation. Administrator operations may still be denied separately by macOS. In that case, copy the command and run it in Terminal, allowing Terminal access to the disk when prompted. Server sessions also need access to the disk.\n\nDisk access does not change file ownership. Shared R and Conda must remain administrator-controlled.";
-   [alert addButtonWithTitle:@"Choose Folder…"];
-   [alert addButtonWithTitle:@"Open Privacy Settings"];
+   alert.messageText = @"macOS blocked the administrator operation";
+   alert.informativeText = @"Manager and its administrator shell can have separate disk permissions. Choosing a folder does not grant the administrator shell access.\n\n1. Copy the command and open Terminal, then paste and run it. Allow Terminal to access the external disk if macOS asks.\n\n2. If Terminal is denied, open Privacy Settings → Files and Folders → Terminal and enable Removable Volumes if listed. Restart Terminal if requested.\n\nRStudioServer also needs access to the disk for Server sessions. You can enable its Removable Volumes access separately if listed.\n\nConda/R may be owned by root or a macOS administrator; other users must not be able to replace its code.";
    NSButton *copy = [alert addButtonWithTitle:@"Copy Command & Open Terminal"];
    copy.enabled = self.retryArguments.count > 0;
+   [alert addButtonWithTitle:@"Open Privacy Settings"];
+   [alert addButtonWithTitle:@"Choose Environment Folder…"];
    NSButton *retry = [alert addButtonWithTitle:@"Retry"];
    retry.enabled = self.retryArguments.count > 0;
    [alert addButtonWithTitle:@"Cancel"];
    NSModalResponse response = [alert runModal];
-   if (response == NSAlertFirstButtonReturn)
+   if (response == NSAlertThirdButtonReturn)
    {
       [self browse:nil];
       if (self.retryArguments.count == 2 && [self.retryArguments[0] isEqualToString:@"select"])
          self.retryArguments = @[@"select", self.prefix.stringValue];
-      self.output.string = @"After choosing the environment folder, click Use Conda R to try again. If administrator access is still denied, open Disk Access Help and choose Copy Command & Open Terminal.";
+      self.output.string = @"Environment path selected. Folder selection does not grant the administrator shell disk access. Use Disk Access Help → Copy Command & Open Terminal to run the operation there.";
    }
    else if (response == NSAlertSecondButtonReturn)
    {
       [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
          @"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"]];
    }
-   else if (response == NSAlertThirdButtonReturn)
+   else if (response == NSAlertFirstButtonReturn)
    {
       NSMutableArray *parts = [NSMutableArray arrayWithObjects:@"sudo", quote(RStudioManagerTool(@"rstudio-server-conda")), nil];
       for (NSString *arg in self.retryArguments) [parts addObject:quote(arg)];

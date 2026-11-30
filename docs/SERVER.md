@@ -233,9 +233,12 @@ starting the Server when they contain the selected environment.
 ### Create and manage environments
 
 Set **Conda executable** to the base installation's `bin/conda`, for example
-`/opt/conda/bin/conda`. The base directory and its executable must be root-owned
-and not group/world-writable. Do not use a personal writable base for operations
-that request administrator privileges.
+`/opt/conda/bin/conda`. The base, selected R environment and their code paths may be owned by root or
+a member of the macOS admin group. Their directories and resolved parent paths
+must not be group/world-writable. Ordinary non-administrator-owned code is
+rejected because R discovery and Conda operations can run with elevated privileges.
+Configuration, installation records and Manager-created shared-library directories
+retain their separate root-ownership requirements.
 
 Enter a managed environment name and numeric R/Python versions, then choose
 **Create Environment**. New environments are created under
@@ -257,20 +260,23 @@ can be selected; their Conda packages remain managed by their administrator.
 For an environment on an external disk, select the actual environment directory
 (for example, /Volumes/External/conda/envs/shared-r), rather than its parent envs
 directory. If macOS denies disk access, Manager opens **Disk Access Help…**.
-Use **Choose Folder…** to select the environment in the macOS file picker and
-respond to any system access prompt. **Open Privacy Settings** opens Files and
-Folders, where you can enable Removable Volumes for RStudioServer if listed.
-Then retry, restarting the app if macOS requests it. This help is also available
-at the bottom of the R Environment window.
+**Copy Command & Open Terminal** is the first action: it copies the requested
+operation without running it. Paste it in Terminal and allow Terminal to access
+the disk if macOS prompts. If Terminal is denied, **Open Privacy Settings** opens
+Files and Folders; enable Terminal's Removable Volumes access if listed, then
+restart Terminal if requested. Server sessions also need disk access for
+RStudioServer separately.
 
-The administrator shell can have a separate macOS privacy identity, so choosing
-a folder or granting Manager access does not guarantee administrator operations
-can access that disk. **Copy Command & Open Terminal** copies the exact requested
-operation without running it; paste it in Terminal and allow Terminal disk access
-if macOS prompts. Server sessions need their own disk access as well. These grants
-do not alter ownership: selecting a personal, user-writable Conda installation
-still fails the administrator-controlled environment checks. Prefer a dedicated
-administrator-managed Conda base and shared environment on the startup disk.
+**Choose Environment Folder…** selects the environment path; it does not grant
+access to Manager's administrator shell. The administrator shell can have a
+separate macOS privacy identity (authtrampoline in the observed failure), so
+RStudioServer's own disk grant may not fix operations in Manager. **Retry** is
+available after changing access, and the help can be opened at the bottom of the
+R Environment window. Disk grants do not change file ownership or write modes.
+An administrator-owned environment is accepted, but a group/world-writable
+ancestor such as a volume root with mode 775 is still reported by its exact path.
+Review that path's sharing needs before changing its permissions; Manager does
+not automatically change permissions on your disk.
 
 The manager requests administrator authorization and keeps its window responsive
 while Conda solves/downloads packages. Conda operations use a clean environment,

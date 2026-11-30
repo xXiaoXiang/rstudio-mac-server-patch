@@ -129,6 +129,73 @@ selectEnvironment "$PREFIX"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("root-owned", result.stderr)
 
+    def admin_fixture(self, member=True):
+        # Stub only Directory Service membership, leaving file ownership and
+        # mode checks real. No system accounts or permissions are changed.
+        membership = self.directory / "admin-membership"
+        membership.write_text('#!/bin/bash\n[ "$1" = -o ] && [ "$2" = checkmember ] && '
+                              '[ "$3" = -m ] && [ "$5" = admin ] || exit 2\nexit ' +
+                              ('0' if member else '1') + '\n')
+        membership.chmod(0o755)
+        helper = self.directory / "admin-helper"
+        helper.write_text(HELPER.read_text().replace('/usr/sbin/dseditgroup', shlex.quote(str(membership))))
+        return helper
+
+    def admin_shell(self, body, member=True):
+        helper = self.admin_fixture(member)
+        return subprocess.run(['/bin/bash'], text=True, capture_output=True,
+                              input='source ' + shlex.quote(str(helper)) + '\n' + body)
+
+    def test_admin_owned_conda_paths_are_accepted(self):
+        code = self.prefix / "R"
+        code.write_text("fixture")
+        self.prefix.chmod(0o755)
+        code.chmod(0o755)
+        result = self.admin_shell('adminControlledPath ' + shlex.quote(str(self.prefix)) +
+                                 ' directory\nadminControlledPath ' + shlex.quote(str(code)) + ' file')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_non_admin_owned_code_is_rejected(self):
+        result = self.admin_shell('adminControlledPath ' + shlex.quote(str(self.prefix)) + ' directory',
+                                  member=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("macOS administrator", result.stderr)
+
+    def test_admin_ownership_does_not_allow_other_users_to_write(self):
+        for mode in (0o775, 0o757):
+            with self.subTest(mode=oct(mode)):
+                self.prefix.chmod(mode)
+                result = self.admin_shell('adminControlledPath ' + shlex.quote(str(self.prefix)) + ' directory')
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("group/world-writable", result.stderr)
+                self.assertIn(str(self.prefix), result.stderr)
+        self.prefix.chmod(0o755)
+
+    def test_admin_paths_still_check_writable_parent_and_symlinks(self):
+        parent = self.directory / "unsafe-parent"
+        child = parent / "env"
+        child.mkdir(parents=True)
+        child.chmod(0o755)
+        parent.chmod(0o775)
+        result = self.admin_shell('secureAncestry ' + shlex.quote(str(child)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(parent), result.stderr)
+        alias = self.directory / "alias"
+        alias.symlink_to(child)
+        result = self.admin_shell('adminControlledPath ' + shlex.quote(str(alias)) + ' directory')
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_root_owned_code_does_not_require_admin_group_lookup(self):
+        helper = self.admin_fixture(member=False)
+        stat = self.directory / "root-owner"
+        stat.write_text('#!/bin/bash\necho 0\n')
+        stat.chmod(0o755)
+        helper.write_text(helper.read_text().replace("/usr/bin/stat -f '%u'", shlex.quote(str(stat))))
+        result = subprocess.run(['/bin/bash'], text=True, capture_output=True,
+                                input='source ' + shlex.quote(str(helper)) +
+                                '\nadministratorOwnsPath ' + shlex.quote(str(self.prefix)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_remove_preserves_packages_outside_deleted_prefix(self):
         managed = self.directory / "managed"
         prefix = managed / "shared-r"
