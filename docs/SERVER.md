@@ -10,3 +10,10 @@ help and shared Conda management are developed independently on `main`:
 Base retains the original service identity and filesystem paths. Initial installs
 request automatic startup; upgrades preserve an explicitly disabled setting.
 Manager-only updates do not change the Server installation or restart it.
+
+Full uninstall also removes the separately installed Manager payload from
+/Library/Application Support/RStudioServer/Manager and forgets its package receipt.
+Older Manager installations are recognized by their receipt; new packages include
+an ownership marker. Quit Manager and Server R sessions before uninstalling.
+Additional administrator files, shared Conda environments and user data are retained.
+Service-only removal retains Manager.

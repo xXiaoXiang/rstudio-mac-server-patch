@@ -1,0 +1,222 @@
+From e91913f61c117758876ddba66ae64d21027b3ebf Mon Sep 17 00:00:00 2001
+From: Xiang Xiao <baron@XiangdeMBP.bulan>
+Date: Mon, 30 Nov 2026 16:01:39 +0800
+Subject: [PATCH 7/7] Remove installed Manager files during full Server
+ uninstall
+
+---
+ .../osx/test-server-administration.py         | 106 +++++++++++++++++-
+ .../extras/admin/rstudio-server-install.mac   |  58 ++++++++++
+ 2 files changed, 163 insertions(+), 1 deletion(-)
+
+diff --git a/dependencies/osx/test-server-administration.py b/dependencies/osx/test-server-administration.py
+index 31a8b5e7a6f1a879d46c852d0dda6c6221a5dea7..0cddea9a3096a052da3a531218866193c04f37d0 100644
+--- a/dependencies/osx/test-server-administration.py
++++ b/dependencies/osx/test-server-administration.py
+@@ -35,13 +35,117 @@ class AdministrationTests(unittest.TestCase):
+         return subprocess.run(["/bin/bash"], text=True, capture_output=True,
+                               input="source " + shlex.quote(str(self.bin / helper)) +
+                                     "\nset +e\n" + body + "\n")
++    def manager_fixture(self, *, marked=True, receipt=False, running=False):
++        manager = self.directory / "Application Support/RStudioServer/Manager"
++        for name in ("RStudioServerManager", "Resources/COPYING", "bin/rstudio-server-users",
++                     "bin/rstudio-server-conda", "bin/rsession-conda"):
++            target = manager / name
++            target.parent.mkdir(parents=True, exist_ok=True)
++            target.write_text("fixture\n")
++        if marked:
++            (manager / ".rstudio-manager-owned").write_text("RStudio Server Manager support v1\n")
++        receipt_file = "Library/Application Support/RStudioServer/Manager/RStudioServerManager"
++        commands = {
++            "/usr/bin/stat": "if [ \"$2\" = %u ]; then echo 0; else echo 644; fi",
++            "/usr/bin/pgrep": ('case "$2" in */RStudioServerManager) exit 0;; esac\nexit 1'
++                               if running else "exit 1"),
++            "/usr/sbin/pkgutil":
++                'if [ "$1" = --files ]; then ' +
++                ("echo " + shlex.quote(receipt_file) if receipt else "exit 1") +
++                '; else echo "$*" >> ' + shlex.quote(str(self.directory / "receipts.log")) + '; fi',
++            "/bin/launchctl": "exit 1",
++        }
++        script = self.bin / "rstudio-server-install"
++        text = script.read_text()
++        for original, body in commands.items():
++            stub = self.bin / Path(original).name
++            stub.write_text("#!/bin/bash\n" + body + "\n")
++            stub.chmod(0o755)
++            text = text.replace(original, shlex.quote(str(stub)))
++        script.write_text(text)
++        return manager, ('MANAGER_DIR=' + shlex.quote(str(manager)) +
++                         '\nsecureDirectory() { return 0; }\n')
++
++    def test_full_uninstall_removes_marked_manager_and_receipt(self):
++        manager, setup = self.manager_fixture()
++        sibling = manager.parent / "administrator-data"
++        sibling.write_text("preserve")
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertFalse(manager.exists())
++        self.assertTrue(sibling.exists())
++        self.assertIn("--forget org.rstudio.RStudioServerManager.pkg",
++                      (self.directory / "receipts.log").read_text())
++        # Repeated removal also cleans a stale receipt and succeeds.
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertEqual(result.returncode, 0, result.stderr)
+ 
++    def test_full_uninstall_accepts_legacy_manager_receipt(self):
++        manager, setup = self.manager_fixture(marked=False, receipt=True)
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertFalse(manager.exists())
+ 
++    def test_uninstall_preserves_additional_manager_data(self):
++        manager, setup = self.manager_fixture()
++        extra = manager / "bin/admin-notes"
++        extra.write_text("preserve")
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(extra.read_text(), "preserve")
++        self.assertFalse((manager / "RStudioServerManager").exists())
++        self.assertIn("Preserving additional files", result.stdout)
+ 
++    def test_uninstall_refuses_unrecognized_manager_directory(self):
++        manager, setup = self.manager_fixture(marked=False)
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertNotEqual(result.returncode, 0)
++        self.assertTrue((manager / "RStudioServerManager").exists())
++        self.assertFalse((self.directory / "receipts.log").exists())
++
++    def test_uninstall_refuses_symlinks_in_manager_directory(self):
++        manager, setup = self.manager_fixture()
++        external = self.directory / "external"
++        external.write_text("preserve")
++        (manager / "linked-data").symlink_to(external)
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertNotEqual(result.returncode, 0)
++        self.assertTrue((manager / "RStudioServerManager").exists())
++        self.assertEqual(external.read_text(), "preserve")
+ 
++    def test_uninstall_refuses_invalid_marker_even_with_receipt(self):
++        manager, setup = self.manager_fixture(receipt=True)
++        (manager / ".rstudio-manager-owned").write_text("unrecognized")
++        result = self.shell(setup + 'removeManagerFiles', "rstudio-server-install")
++        self.assertNotEqual(result.returncode, 0)
++        self.assertTrue((manager / "RStudioServerManager").exists())
+ 
++    def test_uninstall_refuses_insecure_manager_directory(self):
++        manager, setup = self.manager_fixture()
++        result = self.shell(setup + '\nsecureDirectory() { return 1; }\nremoveManagerFiles',
++                            "rstudio-server-install")
++        self.assertNotEqual(result.returncode, 0)
++        self.assertTrue((manager / "RStudioServerManager").exists())
+ 
+-
++    def test_running_manager_blocks_uninstall_before_service_changes(self):
++        manager, setup = self.manager_fixture(running=True)
++        result = self.shell(setup + '\nCONTROL=/usr/bin/false\nuninstallSystem --remove-app',
++                            "rstudio-server-install")
++        self.assertNotEqual(result.returncode, 0)
++        self.assertIn("Quit RStudio Server Manager", result.stderr)
++        self.assertTrue((manager / "RStudioServerManager").exists())
++
++    def test_service_only_uninstall_keeps_manager(self):
++        manager, setup = self.manager_fixture(marked=False)
++        result = self.shell(setup + '\nSTATE=' + shlex.quote(str(self.directory / "state")) + '''
++CONTROL=/usr/bin/true
++removeServiceAccount() { return 0; }
++removeInstalledFile() { return 0; }
++uninstallSystem
++''', "rstudio-server-install")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertTrue((manager / "RStudioServerManager").exists())
++        self.assertFalse((self.directory / "receipts.log").exists())
+ 
+     def test_uninstall_preserves_modified_and_unmanaged_configuration(self):
+         state = self.directory / "state"
+diff --git a/src/cpp/server/extras/admin/rstudio-server-install.mac b/src/cpp/server/extras/admin/rstudio-server-install.mac
+index 44f35a543b0730ec3b4225af3a18027b52250f5b..d4537927efc865ea5b4530882fd9087fdc872935 100755
+--- a/src/cpp/server/extras/admin/rstudio-server-install.mac
++++ b/src/cpp/server/extras/admin/rstudio-server-install.mac
+@@ -15,6 +15,8 @@ CONTROL="$BUNDLE/Contents/MacOS/RStudioServer"
+ STATE=/var/db/rstudio-server
+ SERVICE=rstudio-server
+ INSTALL_LOCK=
++MANAGER_DIR="/Library/Application Support/RStudioServer/Manager"
++MANAGER_MARKER=.rstudio-manager-owned
+ 
+ attribute() {
+  /usr/bin/dscl -plist /Local/Default -read "$1" "$2" |
+@@ -152,11 +154,66 @@ removeServiceAccount() {
+  /bin/rm "$STATE/service-account"
+ }
+ 
++checkManagerFiles() {
++ if [ ! -e "$MANAGER_DIR" ] && [ ! -L "$MANAGER_DIR" ]; then return 0; fi
++ [ -d "$MANAGER_DIR" ] && [ ! -L "$MANAGER_DIR" ] && secureDirectory "$MANAGER_DIR" || {
++    fail "Refusing to uninstall: Manager path is not a secure root-owned directory: $MANAGER_DIR"; return 1
++ }
++ local marker="$MANAGER_DIR/$MANAGER_MARKER" mode symlink receipt
++ if [ -e "$marker" ] || [ -L "$marker" ]; then
++    [ -f "$marker" ] && [ ! -L "$marker" ] &&
++       [ "$(/usr/bin/stat -f '%u' "$marker")" = 0 ] &&
++       [ "$(/bin/cat "$marker")" = 'RStudio Server Manager support v1' ] || {
++       fail "Refusing to remove Manager files with an invalid ownership marker: $marker"; return 1
++    }
++    mode=$(/usr/bin/stat -f '%Lp' "$marker") || return $?
++    (( (8#$mode & 0022) == 0 )) || {
++       fail "Manager ownership marker has unsafe permissions: $marker"; return 1
++    }
++ else
++    # Compatibility with packages published before the ownership marker.
++    receipt=$(/usr/sbin/pkgutil --files org.rstudio.RStudioServerManager.pkg) &&
++       printf '%s\n' "$receipt" | /usr/bin/grep -Fxq 'Library/Application Support/RStudioServer/Manager/RStudioServerManager' || {
++       fail "Refusing to remove an unrecognized Manager directory: $MANAGER_DIR"; return 1
++    }
++ fi
++ if /usr/bin/pgrep -f "$MANAGER_DIR/RStudioServerManager" >/dev/null 2>&1; then
++    fail 'Quit RStudio Server Manager before uninstalling Server; no Manager files were removed.'; return 1
++ fi
++ symlink=$(/usr/bin/find -P "$MANAGER_DIR" -type l -print -quit) || return $?
++ [ -z "$symlink" ] || { fail "Refusing to remove Manager files containing a symlink: $symlink"; return 1; }
++}
++
++removeManagerFiles() {
++ checkManagerFiles || return $?
++ if [ -d "$MANAGER_DIR" ]; then
++    # Preserve administrator-added files and everything outside this folder.
++    local file dir
++    for file in RStudioServerManager "$MANAGER_MARKER" Resources/COPYING bin/rstudio-server-users bin/rstudio-server-conda bin/rsession-conda; do
++       if [ -f "$MANAGER_DIR/$file" ]; then
++          /bin/rm "$MANAGER_DIR/$file" || return $?
++       fi
++    done
++    for dir in "$MANAGER_DIR/bin" "$MANAGER_DIR/Resources" "$MANAGER_DIR"; do
++       /bin/rmdir "$dir" 2>/dev/null || true
++    done
++    if [ -d "$MANAGER_DIR" ]; then
++       echo "Preserving additional files in $MANAGER_DIR"
++    fi
++ else
++    echo 'Manager files are already absent.'
++ fi
++ /usr/sbin/pkgutil --forget org.rstudio.RStudioServerManager.pkg >/dev/null 2>&1 || true
++ /bin/rmdir "/Library/Application Support/RStudioServer" 2>/dev/null || true
++ echo 'Removed installed Manager payload files and its package receipt.'
++}
++
+ uninstallSystem() {
+  local dir
+  if /usr/bin/pgrep -f "$PREFIX/bin/rsession" >/dev/null; then
+     fail 'Quit all RStudio Server sessions before uninstalling; their homes will be preserved.'; return 1
+  fi
++ if [ "${1:-}" = --remove-app ]; then checkManagerFiles || return $?; fi
+  "$CONTROL" --disable-service
+  # A manually started job can run with automatic startup disabled.
+  if /bin/launchctl print system/com.rstudio.launchd.rserver >/dev/null 2>&1; then
+@@ -170,6 +227,7 @@ uninstallSystem() {
+  if /bin/launchctl print system/com.rstudio.launchd.rserver >/dev/null 2>&1; then
+     fail 'The service has not stopped yet; rerun uninstall after shutdown completes.'; return 1
+  fi
++ if [ "${1:-}" = --remove-app ]; then removeManagerFiles || return $?; fi
+  removeServiceAccount
+  removeInstalledFile /etc/pam.d/rstudio pam-sha256
+  removeInstalledFile /etc/rstudio/rserver.conf config-sha256
