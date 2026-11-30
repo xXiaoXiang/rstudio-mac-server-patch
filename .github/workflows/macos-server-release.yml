@@ -13,10 +13,6 @@ on:
         description: 'Publish completed packages as GitHub Releases'
         type: boolean
         default: true
-      rebuild_all:
-        description: 'Rebuild supported releases, including published packages (up to four)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -41,11 +37,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_REPOSITORY: ${{ github.repository }}
           UPSTREAM_TAG: ${{ inputs.upstream_tag }}
-          REBUILD_ALL: ${{ inputs.rebuild_all }}
-        run: |
-          args=()
-          if [ "$REBUILD_ALL" = true ]; then args+=(--rebuild-all); fi
-          python3 tools/release.py plan --repository "$TARGET_REPOSITORY" --tag "$UPSTREAM_TAG" "${args[@]}"
+        run: python3 tools/release.py plan --repository "$TARGET_REPOSITORY" --tag "$UPSTREAM_TAG"
 
   build:
     needs: plan
@@ -82,7 +74,6 @@ jobs:
             ${{ runner.temp }}/rstudio-tools
             upstream/dependencies/common/node
             upstream/dependencies/common/gwtproject
-          # A new OS/cache generation must not restore macOS 15 libraries.
           key: macos-26-arm64-v2-${{ matrix.artifact }}-${{ hashFiles('upstream/dependencies/tools/rstudio-tools.sh', 'upstream/dependencies/common/install-*', 'upstream/dependencies/osx/install-*') }}
       - name: Install arm64 dependencies and build complete Server PKG
         env:
