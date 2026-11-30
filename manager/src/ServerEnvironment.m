@@ -20,7 +20,6 @@ static NSString *quote(NSString *value)
 @property(strong) NSMutableArray<NSControl *> *actions;
 @property(strong) NSProgressIndicator *progress;
 @property BOOL busy;
-@property(copy) NSArray<NSString *> *retryArguments;
 @end
 
 @implementation ServerEnvironmentController
@@ -60,7 +59,7 @@ static NSString *quote(NSString *value)
    self.status.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
    [window.contentView addSubview:self.status];
    NSTextField *info = [NSTextField wrappingLabelWithString:
-      @"Choose one Conda R environment for Server sessions. Quit every R session and stop the Server before changing R. Shared package writes are optional: use Admin Info → Shared R Library Help to enroll rstudio group members and grant library access."];
+      @"Enable Full Disk Access for RStudioServer.app before selecting Conda R (Disk Access Help below). Quit all R sessions and stop Server before switching. Shared package writes remain optional: use Admin Info → Shared R Library Help."];
    info.frame = NSMakeRect(24, 628, 690, 65);
    [window.contentView addSubview:info];
    self.conda = [self field:@"/opt/conda/bin/conda" y:590 label:@"Conda executable"];
@@ -129,55 +128,23 @@ static NSString *quote(NSString *value)
 - (void)diskAccessHelp:(id)sender
 {
    NSAlert *alert = [NSAlert new];
-   alert.messageText = @"Disk access for the background Server";
-   alert.informativeText = @"Choose Request External Disk Access to ask macOS from the foreground Base app. Saving the Conda selection does not verify disk access for the background Server. Terminal, Manager and the Server can have different macOS privacy permissions. Selecting a folder does not authorize the background service.\n\nFor an external environment, open Full Disk Access, click +, and add /Applications/RStudioServer.app. Enable it, then stop and start Server and open a new R session. macOS may not show a Removable Volumes option for this background service under Files and Folders.\n\nFull Disk Access grants broad access to protected files; macOS requires you to enable it manually. To avoid this grant, use an environment on the startup disk outside protected folders, such as /Library/RStudioServer/conda-envs. An /opt/conda symlink to an external disk still uses that disk.\n\nCopy Command & Open Terminal can help apply the configuration if Manager is denied. It does not authorize the Server.";
-   [alert addButtonWithTitle:@"Request External Disk Access…"];
+   alert.messageText = @"Enable Full Disk Access for RStudio Server";
+   alert.informativeText = @"R environment switching uses Full Disk Access for protected files and external disks.\n\n1. Open System Settings → Privacy & Security → Full Disk Access.\n2. Click +, add /Applications/RStudioServer.app, and enable it. Show App in Finder can help locate it.\n3. Quit and reopen Manager, retry the environment selection, then stop and start Server and open a new R session.\n\nSaving the environment configuration does not verify background Server access. Full Disk Access grants broad access to protected files and must be enabled manually in macOS settings.";
    [alert addButtonWithTitle:@"Open Full Disk Access"];
-   NSButton *copy = [alert addButtonWithTitle:@"Copy Command & Open Terminal"];
-   copy.enabled = self.retryArguments.count > 0;
-   NSButton *retry = [alert addButtonWithTitle:@"Retry"];
-   retry.enabled = self.retryArguments.count > 0;
-   [alert addButtonWithTitle:@"Show RStudioServer in Finder"];
-   [alert addButtonWithTitle:@"Cancel"];
+   [alert addButtonWithTitle:@"Show App in Finder"];
+   [alert addButtonWithTitle:@"Done"];
    NSModalResponse response = [alert runModal];
-   if (response == NSAlertSecondButtonReturn)
-   {
+   if (response == NSAlertFirstButtonReturn)
       [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
          @"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"]];
-   }
-   else if (response == NSAlertFirstButtonReturn + 4)
-   {
+   else if (response == NSAlertSecondButtonReturn)
       [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:
          @[[NSURL fileURLWithPath:RStudioServerBundlePath()]]];
-   }
-   else if (response == NSAlertThirdButtonReturn)
-   {
-      NSMutableArray *parts = [NSMutableArray arrayWithObjects:@"sudo", quote(RStudioManagerTool(@"rstudio-server-conda")), nil];
-      for (NSString *arg in self.retryArguments) [parts addObject:quote(arg)];
-      NSString *command = [parts componentsJoinedByString:@" "];
-      [NSPasteboard.generalPasteboard clearContents];
-      [NSPasteboard.generalPasteboard setString:command forType:NSPasteboardTypeString];
-      self.output.string = [@"Run this command in Terminal. If macOS asks, allow Terminal to access the disk:\n\n" stringByAppendingString:command];
-      [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Utilities/Terminal.app"]];
-   }
-   else if (response == NSAlertFirstButtonReturn + 3)
-      [self run:self.retryArguments];
-   else if (response == NSAlertFirstButtonReturn)
-   {
-      NSString *host = [RStudioServerBundlePath() stringByAppendingPathComponent:@"Contents/MacOS/RStudioServer"];
-      NSTask *task = [NSTask new];
-      task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
-      task.arguments = @[@"-n", @"-a", RStudioServerBundlePath(), @"--args", @"--request-conda-disk-access"];
-      NSError *error = nil;
-      if (![NSFileManager.defaultManager isExecutableFileAtPath:host] || ![task launchAndReturnError:&error])
-         self.output.string = error.localizedDescription ?: @"Install the updated Server Base package to request external disk access.";
-   }
 }
 
 - (void)run:(NSArray<NSString *> *)arguments
 {
    if (self.busy) return;
-   self.retryArguments = [arguments copy];
    NSString *tool = RStudioManagerTool(@"rstudio-server-conda");
    if (![NSFileManager.defaultManager isExecutableFileAtPath:tool] ||
        ![NSFileManager.defaultManager isExecutableFileAtPath:[RStudioServerBinPath() stringByAppendingPathComponent:@"rsession"]])
@@ -215,7 +182,6 @@ static NSString *quote(NSString *value)
                          [message containsString:@"Operation not permitted"] ||
                          [message containsString:@"Permission denied"])))
          {
-            self.retryArguments = arguments;
             [self diskAccessHelp:nil];
          }
       });

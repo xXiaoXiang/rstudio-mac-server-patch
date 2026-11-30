@@ -113,7 +113,7 @@ selectEnvironment "$PREFIX"
             '\ncheckStopped() { :; }\nselectEnvironment ' + shlex.quote(str(self.prefix)))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Directory access denied: " + str(self.prefix), result.stderr)
-        self.assertIn("Disk Access Help", result.stderr)
+        self.assertIn("Full Disk Access", result.stderr)
         self.assertNotIn("pwd: .:", result.stderr)
         self.assertEqual(config.read_text(), "www-port=8787\n")
         self.assertEqual(selection.read_text(), "/previous/environment\n")
@@ -142,7 +142,7 @@ selectEnvironment /Volumes/External/conda/envs/shared-r
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("background Server disk access has not been verified", result.stdout)
         self.assertIn("Full Disk Access", result.stdout)
-        self.assertIn("Terminal access do not authorize", result.stdout)
+        self.assertIn("configuration selection does not grant it", result.stdout)
         self.assertEqual((self.config / "shared-conda-prefix").read_text(),
                          "/Volumes/External/conda/envs/shared-r\n")
 

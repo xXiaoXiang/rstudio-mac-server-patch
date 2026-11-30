@@ -25,7 +25,7 @@ resolveDirectory() {
  if ! resolved=$(cd "$1" && /bin/pwd -P 2>&1) 2>/dev/null; then
   if [[ "$resolved" = *'Operation not permitted'* ]] || [[ "$resolved" = *'Permission denied'* ]] || [ -d "$1" ]; then
    fail "Directory access denied: $1
-Use Disk Access Help in the R Environment window to choose this folder, open macOS privacy settings, or copy the operation for Terminal. Administrator authorization does not override macOS privacy controls."
+Enable RStudioServer.app in System Settings > Privacy & Security > Full Disk Access. Quit and reopen Manager, then retry. Administrator authorization does not override macOS privacy controls."
   else
    fail "Cannot resolve directory: $1. Check the path and that its volume is mounted."
   fi
@@ -133,7 +133,7 @@ selectEnvironment() {
  /bin/mv -f "$candidate" "$CONFIG_DIR/rserver.conf"
  echo "Configured $PREFIX. Start the Server, then start new R sessions."
  if [[ "$PREFIX" = /Volumes/* ]]; then
-  echo 'External disk: configuration saved; background Server disk access has not been verified. If Server exits with Operation not permitted, enable RStudioServer.app in System Settings > Privacy & Security > Full Disk Access, then stop/start Server. Folder selection and Terminal access do not authorize the background service. Alternatively use an environment on the startup disk outside protected folders.'
+  echo 'External disk: configuration saved; background Server disk access has not been verified. If Server exits with Operation not permitted, enable RStudioServer.app in System Settings > Privacy & Security > Full Disk Access, then stop/start Server. Full Disk Access must be enabled manually; configuration selection does not grant it.'
  fi
 }
 useSystemR() {
