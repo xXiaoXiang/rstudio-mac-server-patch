@@ -1,0 +1,587 @@
+From 216d0c010551100e6a8d4403eb4f56a4c2c91010 Mon Sep 17 00:00:00 2001
+From: macOS Server patch builder <noreply@github.com>
+Date: Mon, 30 Nov 2026 13:11:22 +0800
+Subject: [PATCH 5/5] Make shared R libraries an optional supplementary-group
+ grant
+
+---
+ dependencies/osx/test-server-conda.py         |  26 ++-
+ dependencies/osx/test-server-library.py       | 108 +++++++++
+ .../server/extras/admin/rsession-conda.mac    |  14 +-
+ .../extras/admin/rstudio-server-conda.mac     |   7 +-
+ src/cpp/server/extras/macos/CMakeLists.txt    |   2 +-
+ src/cpp/server/extras/macos/ServerAdmin.m     |  12 +-
+ src/cpp/server/extras/macos/ServerApp.m       |  16 ++
+ .../server/extras/macos/ServerEnvironment.m   |   6 +-
+ src/cpp/server/extras/macos/ServerLibrary.h   |  10 +
+ src/cpp/server/extras/macos/ServerLibrary.m   | 209 ++++++++++++++++++
+ 10 files changed, 396 insertions(+), 14 deletions(-)
+ create mode 100644 dependencies/osx/test-server-library.py
+ create mode 100644 src/cpp/server/extras/macos/ServerLibrary.h
+ create mode 100644 src/cpp/server/extras/macos/ServerLibrary.m
+
+diff --git a/dependencies/osx/test-server-conda.py b/dependencies/osx/test-server-conda.py
+index 7367f5465de9f74792b257c07f41c70faca45422..072634e40cce185bee9d2ecab18cec9afa137e91 100644
+--- a/dependencies/osx/test-server-conda.py
++++ b/dependencies/osx/test-server-conda.py
+@@ -1,6 +1,7 @@
+ #!/usr/bin/env python3
+ """Shared Conda regressions using temporary files; no service or account changes."""
+ from pathlib import Path
++import os
+ import shlex
+ import subprocess
+ import tempfile
+@@ -118,8 +119,12 @@ main remove /opt/conda/bin/conda shared-r --confirm-delete
+         selection = self.config / "shared-conda-prefix"
+         selection.write_text(str(prefix) + "\n")
+         wrapper = self.directory / "rsession-conda"
++        membership = self.directory / "dseditgroup"
++        membership.write_text("#!/bin/sh\nexit 0\n")
++        membership.chmod(0o755)
+         wrapper.write_text((ADMIN / "rsession-conda.mac").read_text().replace(
+-            "PREFIX_FILE=/etc/rstudio/shared-conda-prefix", "PREFIX_FILE=" + shlex.quote(str(selection))))
++            "PREFIX_FILE=/etc/rstudio/shared-conda-prefix", "PREFIX_FILE=" + shlex.quote(str(selection)))
++            .replace("/usr/sbin/dseditgroup", shlex.quote(str(membership))))
+         real = self.directory / "rsession"
+         real.write_text('''#!/bin/bash
+ printf '%s\n' "$CONDA_PREFIX" "$R_LIBS_USER" "$R_LIBS" "$RETICULATE_PYTHON" "$PATH"
+@@ -136,6 +141,25 @@ printf 'ARG:%s\n' "$@"
+         self.assertIn("ARG:test user", lines)
+         self.assertIn("ARG:--project=has space", lines)
+         self.assertIn("ARG:--r-libs-user=" + str(prefix / "lib/R/rstudio-library"), lines)
++        # Membership alone must not redirect installs into a read-only library.
++        library = prefix / "lib/R/rstudio-library"
++        library.chmod(0o555)
++        readonly_env = dict(os.environ, R_LIBS_USER="/personal/library", R_LIBS="/personal/extra")
++        result = subprocess.run(["/bin/bash", str(wrapper)], text=True, capture_output=True,
++                                env=readonly_env)
++        library.chmod(0o755)
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(result.stdout.splitlines()[1:3], ["/personal/library", "/personal/extra"])
++        self.assertNotIn("ARG:--r-libs-user=", result.stdout)
++        # Nonmembers keep their own library and receive no shared override.
++        membership.write_text("#!/bin/sh\nexit 1\n")
++        env = dict(os.environ, R_LIBS_USER="/personal/library", R_LIBS="/personal/extra")
++        result = subprocess.run(["/bin/bash", str(wrapper), "--user-identity", "test user"],
++                                text=True, capture_output=True, env=env)
++        self.assertEqual(result.returncode, 0, result.stderr)
++        lines = result.stdout.splitlines()
++        self.assertEqual(lines[1:3], ["/personal/library", "/personal/extra"])
++        self.assertFalse(any(line.startswith("ARG:--r-libs-user=") for line in lines))
+         selection.unlink()
+         result = subprocess.run(["/bin/bash", str(wrapper)], capture_output=True, text=True)
+         self.assertNotEqual(result.returncode, 0)
+diff --git a/dependencies/osx/test-server-library.py b/dependencies/osx/test-server-library.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..8c7bf564b539cbec45a14cc6256115dc6f8b22e6
+--- /dev/null
++++ b/dependencies/osx/test-server-library.py
+@@ -0,0 +1,108 @@
++#!/usr/bin/env python3
++"""Optional native help-command checks; never execute privileged commands."""
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[2]
++CONTROL = Path(os.environ.get("RSTUDIO_SERVER_CONTROL", str(
++    ROOT / "build-server-control/RStudioServer.app/Contents/MacOS/RStudioServer")))
++
++
++@unittest.skipUnless(CONTROL.exists(), "build the standalone control app first")
++class SharedLibraryCommandsTests(unittest.TestCase):
++    def commands(self, source, operation, user="r_user1", value="4.6"):
++        return subprocess.run([str(CONTROL), "--shared-library-help", source, operation, user, value],
++                              text=True, capture_output=True)
++
++    def test_shell_operations_parse_for_both_library_sources(self):
++        for source, value in (("homebrew", "4.6"), ("conda", "/Library/RStudioServer/conda-envs/shared-r")):
++            for operation in ("create-group", "add-user", "remove-user", "grant", "revoke"):
++                with self.subTest(source=source, operation=operation):
++                    result = self.commands(source, operation, value=value)
++                    self.assertEqual(result.returncode, 0, result.stderr)
++                    parsed = subprocess.run(["/bin/bash", "-n"], input=result.stdout,
++                                            capture_output=True, text=True)
++                    self.assertEqual(parsed.returncode, 0, parsed.stderr)
++
++    def test_only_addon_libraries_receive_acl_commands(self):
++        result = self.commands("homebrew", "grant")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertIn("/opt/homebrew/lib/R/4.6/site-library", result.stdout)
++        self.assertNotIn("/Cellar/", result.stdout)
++        self.assertNotIn("group:everyone", result.stdout)
++        self.assertNotIn("chown", result.stdout)
++        self.assertIn("group:rstudio allow", result.stdout)
++        self.assertIn("find -P", result.stdout)
++        conda = self.commands("conda", "grant", value="/Library/Conda R/shared-r")
++        self.assertIn("/Library/Conda R/shared-r/lib/R/rstudio-library", conda.stdout)
++        self.assertNotIn("/shared-r/lib/R/library", conda.stdout)
++
++    def test_group_membership_does_not_change_account_identity_or_visibility(self):
++        add = self.commands("homebrew", "add-user")
++        remove = self.commands("homebrew", "remove-user")
++        self.assertEqual(add.returncode, 0)
++        self.assertEqual(remove.returncode, 0)
++        self.assertIn("-a 'r_user1' -t user rstudio", add.stdout)
++        self.assertIn("-d 'r_user1' -t user rstudio", remove.stdout)
++        for command in (add.stdout, remove.stdout):
++            self.assertNotIn("PrimaryGroupID", command)
++            self.assertNotIn("IsHidden", command)
++            self.assertNotIn("chmod", command)
++        # Group operations do not depend on the disabled library-path field.
++        self.assertEqual(self.commands("homebrew", "add-user", value="").returncode, 0)
++
++    def test_path_cannot_execute_shell_substitution(self):
++        with tempfile.TemporaryDirectory() as temp:
++            sentinel = Path(temp) / "injected"
++            prefix = str(Path(temp) / ("env's $(touch " + str(sentinel) + ")"))
++            result = self.commands("conda", "grant", value=prefix)
++            self.assertEqual(result.returncode, 0, result.stderr)
++            assignment = next(line for line in result.stdout.splitlines() if line.startswith("LIB="))
++            evaluated = subprocess.run(["/bin/bash"], text=True, capture_output=True,
++                                       input=assignment + '\nprintf "%s" "$LIB"\n')
++            self.assertEqual(evaluated.returncode, 0, evaluated.stderr)
++            self.assertEqual(evaluated.stdout, prefix + "/lib/R/rstudio-library")
++            self.assertFalse(sentinel.exists())
++
++    def test_invalid_user_version_path_and_operation_are_rejected(self):
++        cases = [("homebrew", "add-user", user, "4.6")
++                 for user in ("-root", "../root", "a\n", "AUser", "")]
++        cases += [("homebrew", "grant", "r_user1", version)
++                  for version in ("4.6\n", "4/6", "../4.6", "4.6;id", "")]
++        cases += [("conda", "grant", "r_user1", path)
++                  for path in ("/", "relative/env", "/env/../root", "/env\nroot")]
++        cases += [("unknown", "grant", "r_user1", "4.6"), ("homebrew", "unknown", "r_user1", "4.6")]
++        for source, operation, user, value in cases:
++            with self.subTest(source=source, operation=operation, user=user, value=value):
++                result = self.commands(source, operation, user, value)
++                self.assertNotEqual(result.returncode, 0)
++                self.assertEqual(result.stdout, "")
++
++    def test_revoke_preserves_ownership_and_other_acls(self):
++        result = self.commands("homebrew", "revoke")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertIn("/bin/chmod -a ", result.stdout)
++        self.assertNotIn("chmod -N", result.stdout)
++        self.assertNotIn("chown", result.stdout)
++        self.assertIn("Package owners may still", result.stdout)
++
++    @unittest.skipUnless(shutil.which("R"), "R is needed to parse the generated R example")
++    def test_generated_r_examples_parse_with_quoted_paths(self):
++        with tempfile.TemporaryDirectory() as temp:
++            for source, value in (("homebrew", "4.6"), ("conda", '/Library/Conda R/env"s\\r')):
++                result = self.commands(source, "r-example", value=value)
++                self.assertEqual(result.returncode, 0, result.stderr)
++                file = Path(temp) / "example.R"
++                file.write_text(result.stdout)
++                parsed = subprocess.run(["R", "--vanilla", "--slave", "-e",
++                                         "invisible(parse(file=commandArgs(TRUE)[1]))", "--args", str(file)],
++                                        capture_output=True, text=True)
++                self.assertEqual(parsed.returncode, 0, parsed.stderr)
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
+diff --git a/src/cpp/server/extras/admin/rsession-conda.mac b/src/cpp/server/extras/admin/rsession-conda.mac
+index b98bdfa6c4e480b4d876b7dcb75247a35130ab93..ab406f237acc87b680b54e6352b25fe097050779 100755
+--- a/src/cpp/server/extras/admin/rsession-conda.mac
++++ b/src/cpp/server/extras/admin/rsession-conda.mac
+@@ -17,8 +17,16 @@ export CONDA_PREFIX
+ export CONDA_DEFAULT_ENV="${CONDA_PREFIX##*/}"
+ export CONDA_SHLVL=1
+ export PATH="$CONDA_PREFIX/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+-export R_LIBS_USER="$CONDA_PREFIX/lib/R/rstudio-library"
+-export R_LIBS="$R_LIBS_USER"
++shared_args=()
++SHARED_LIBRARY="$CONDA_PREFIX/lib/R/rstudio-library"
++# Both membership and an explicit library ACL are required. Otherwise preserve
++# the user's ordinary library defaults; selecting R never grants group access.
++if /usr/sbin/dseditgroup -o checkmember -m "$(/usr/bin/id -un)" rstudio >/dev/null 2>&1 &&
++   [ -w "$SHARED_LIBRARY" ]; then
++ export R_LIBS_USER="$SHARED_LIBRARY"
++ export R_LIBS="$R_LIBS_USER"
++ shared_args=("--r-libs-user=$R_LIBS_USER")
++fi
+ # SIP may remove DYLD variables when launching a system shell. Restore them
+ # here, after the UID switch and immediately before exec of the real rsession.
+ export DYLD_FALLBACK_LIBRARY_PATH="$CONDA_PREFIX/lib/R/lib:$CONDA_PREFIX/lib:/usr/local/lib:/usr/lib"
+@@ -28,4 +36,4 @@ if [ -x "$CONDA_PREFIX/bin/python" ]; then
+ fi
+ # Never source activation hooks or user shell profiles as the server/root.
+ # exec preserves the PID tracked by rserver. R startup files remain user-owned.
+-exec "$SCRIPT_DIR/rsession" "$@" --r-libs-user="$R_LIBS_USER"
++exec "$SCRIPT_DIR/rsession" "$@" "${shared_args[@]}"
+diff --git a/src/cpp/server/extras/admin/rstudio-server-conda.mac b/src/cpp/server/extras/admin/rstudio-server-conda.mac
+index b3ad9c599f993afe3b77384655ac324c91c280bb..141d15cc584608bde9f0d872b9df4ade9642c9f6 100755
+--- a/src/cpp/server/extras/admin/rstudio-server-conda.mac
++++ b/src/cpp/server/extras/admin/rstudio-server-conda.mac
+@@ -115,11 +115,8 @@ prepareLibrary() {
+  [ ! -L "$lib" ] || { fail 'Refusing a symlink for the shared R package library.'; return 1; }
+  if [ ! -d "$lib" ]; then /usr/bin/install -d -o root -g wheel -m 755 "$lib"; fi
+  secureDir "$lib"
+- # Inheritable ACLs keep packages installed by one UID writable by the other
+- # users, even when R or a package build applies a restrictive umask.
+- local acl='group:everyone allow list,search,read,write,append,execute,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit'
+- /bin/chmod -a "$acl" "$lib" 2>/dev/null || true
+- /bin/chmod +a "$acl" "$lib"
++ # Creating/selecting R does not grant shared writes. Administrators can
++ # opt in through Admin Info > Shared R Library Help using the rstudio group.
+ }
+ renderConfig() {
+  /usr/bin/awk '!/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' "$1"
+diff --git a/src/cpp/server/extras/macos/CMakeLists.txt b/src/cpp/server/extras/macos/CMakeLists.txt
+index c61e77f76d58d015ef0266570504945e6dbbe747..6687f94a5ecf71b6ca81dc91567280397e56a8f1 100644
+--- a/src/cpp/server/extras/macos/CMakeLists.txt
++++ b/src/cpp/server/extras/macos/CMakeLists.txt
+@@ -4,7 +4,7 @@ project(RStudioServerControl LANGUAGES OBJC)
+ find_library(RSERVER_COCOA_FRAMEWORK Cocoa REQUIRED)
+ find_library(RSERVER_SERVICE_MANAGEMENT_FRAMEWORK ServiceManagement REQUIRED)
+ 
+-add_executable(rstudio-server-app MACOSX_BUNDLE ServerApp.m ServerAdmin.m ServerEnvironment.m)
++add_executable(rstudio-server-app MACOSX_BUNDLE ServerApp.m ServerAdmin.m ServerEnvironment.m ServerLibrary.m)
+ set_target_properties(rstudio-server-app PROPERTIES
+    OUTPUT_NAME RStudioServer
+    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
+diff --git a/src/cpp/server/extras/macos/ServerAdmin.m b/src/cpp/server/extras/macos/ServerAdmin.m
+index 3302a0029bf1f37b17a5e9de5fd1e4c7fafad2e9..bf98e4054d189b8e01fc5e03a253f0f805eb9223 100644
+--- a/src/cpp/server/extras/macos/ServerAdmin.m
++++ b/src/cpp/server/extras/macos/ServerAdmin.m
+@@ -1,6 +1,7 @@
+ /* Copyright (C) 2026 by Posit Software, PBC
+  * Licensed under the GNU Affero General Public License, version 3. */
+ #import "ServerAdmin.h"
++#import "ServerLibrary.h"
+ #include <arpa/inet.h>
+ 
+ NSString *RStudioValidateNetwork(NSString *address, NSString *port)
+@@ -63,6 +64,7 @@ static void showAdminError(NSString *message)
+ }
+ 
+ @interface ServerAccountsController ()
++@property(strong) ServerLibraryController *libraryController;
+ @property(strong) NSTextField *username;
+ @property(strong) NSTextField *home;
+ @property(strong) NSButton *hidden;
+@@ -77,7 +79,8 @@ - (instancetype)init
+    self = [super initWithWindow:adminWindow(@"RStudio Server Admin Info", 660)];
+    if (!self) return nil;
+    NSView *view = self.window.contentView;
+-   button(view, @"Open /etc/rstudio in Finder", NSMakeRect(24, 608, 692, 30), self, @selector(openConfiguration:));
++   button(view, @"Open /etc/rstudio in Finder", NSMakeRect(24, 608, 410, 30), self, @selector(openConfiguration:));
++   button(view, @"Shared R Library Help…", NSMakeRect(445, 608, 270, 30), self, @selector(showLibraryHelp:));
+    label(view, @"Create a standard macOS account for RStudio with a private home. Hiding it from the login screen is optional. Run the generated commands in your own Terminal; macOS prompts for passwords there.", NSMakeRect(24, 545, 692, 55));
+    label(view, @"Account name", NSMakeRect(24, 508, 125, 22));
+    self.username = [[NSTextField alloc] initWithFrame:NSMakeRect(155, 505, 285, 26)];
+@@ -122,6 +125,13 @@ - (void)openConfiguration:(id)sender
+       showAdminError(@"The /etc/rstudio folder is not available. Complete the Server installation first.");
+ }
+ 
++- (void)showLibraryHelp:(id)sender
++{
++   if (!self.libraryController)
++      self.libraryController = [[ServerLibraryController alloc] initWithUsername:self.username.stringValue];
++   [self.libraryController showWindow:nil];
++}
++
+ - (void)controlTextDidChange:(NSNotification *)notification { [self updateCommands:nil]; }
+ 
+ - (void)updateCommands:(id)sender
+diff --git a/src/cpp/server/extras/macos/ServerApp.m b/src/cpp/server/extras/macos/ServerApp.m
+index 0a4510b39e501c907e206684f7b16f203858b87d..a7f22024b3e93df2a214a59f69d664fc5a9b6f6b 100644
+--- a/src/cpp/server/extras/macos/ServerApp.m
++++ b/src/cpp/server/extras/macos/ServerApp.m
+@@ -7,6 +7,7 @@
+ #import <ServiceManagement/ServiceManagement.h>
+ #import "ServerAdmin.h"
+ #import "ServerEnvironment.h"
++#import "ServerLibrary.h"
+ #include <libproc.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -259,6 +260,21 @@ int main(int argc, const char *argv[])
+ {
+    @autoreleasepool
+    {
++      if (argc > 1 && strcmp(argv[1], "--shared-library-help") == 0)
++      {
++         if (argc != 6)
++         {
++            fprintf(stderr, "Usage: RStudioServer --shared-library-help homebrew|conda OPERATION USER VERSION_OR_PREFIX\n");
++            return 2;
++         }
++         NSString *error = nil;
++         NSString *commands = RStudioSharedLibraryCommands(
++            [NSString stringWithUTF8String:argv[2]], [NSString stringWithUTF8String:argv[3]],
++            [NSString stringWithUTF8String:argv[4]], [NSString stringWithUTF8String:argv[5]], &error);
++         if (!commands) { fprintf(stderr, "%s\n", error.UTF8String); return 1; }
++         printf("%s", commands.UTF8String);
++         return 0;
++      }
+       if (argc == 4 && strcmp(argv[1], "--validate-network") == 0)
+       {
+          NSString *error = RStudioValidateNetwork([NSString stringWithUTF8String:argv[2]], [NSString stringWithUTF8String:argv[3]]);
+diff --git a/src/cpp/server/extras/macos/ServerEnvironment.m b/src/cpp/server/extras/macos/ServerEnvironment.m
+index c64820ce282e59b98d8b75cedbb8efab682b7268..4ae2c4dc4bb07169e24860fcb64d3cbd25138cad 100644
+--- a/src/cpp/server/extras/macos/ServerEnvironment.m
++++ b/src/cpp/server/extras/macos/ServerEnvironment.m
+@@ -58,14 +58,14 @@ - (instancetype)init
+    self.status.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    [window.contentView addSubview:self.status];
+    NSTextField *info = [NSTextField wrappingLabelWithString:
+-      @"Choose one shared R environment for all Server users. Quit every R session and stop the Server before applying changes. Users share installed R packages; Conda and R remain administrator-managed."];
++      @"Choose one Conda R environment for Server sessions. Quit every R session and stop the Server before changing R. Shared package writes are optional: use Admin Info → Shared R Library Help to enroll rstudio group members and grant library access."];
+    info.frame = NSMakeRect(24, 628, 690, 65);
+    [window.contentView addSubview:info];
+    self.conda = [self field:@"/opt/conda/bin/conda" y:590 label:@"Conda executable"];
+    self.prefix = [self field:@"" y:550 label:@"Environment folder"];
+    self.prefix.placeholderString = @"Choose an existing Conda environment containing R";
+    [self addButton:@"Browse…" frame:NSMakeRect(20, 505, 145, 32) action:@selector(browse:)];
+-   [self addButton:@"Use Shared Environment" frame:NSMakeRect(170, 505, 255, 32) action:@selector(selectEnvironment:)];
++   [self addButton:@"Use Conda R" frame:NSMakeRect(170, 505, 255, 32) action:@selector(selectEnvironment:)];
+    [self addButton:@"Use System R" frame:NSMakeRect(435, 505, 255, 32) action:@selector(useSystem:)];
+    self.name = [self field:@"shared-r" y:456 label:@"Managed env name"];
+    self.rVersion = [self field:@"4.6" y:416 label:@"R version"];
+@@ -76,7 +76,7 @@ - (instancetype)init
+    [self addButton:@"Install / Update Packages" frame:NSMakeRect(250, 291, 240, 32) action:@selector(installPackages:)];
+    [self addButton:@"Remove Environment…" frame:NSMakeRect(500, 291, 215, 32) action:@selector(removeEnvironment:)];
+    NSTextField *location = [NSTextField wrappingLabelWithString:
+-      @"New environments: /Library/RStudioServer/conda-envs/<name>. Shared R library: <environment>/lib/R/rstudio-library. System R restores your previous settings. Start the Server after applying a selection."];
++      @"New environments: /Library/RStudioServer/conda-envs/<name>. Optional shared library: <environment>/lib/R/rstudio-library. Only writable rstudio group members use the shared default; other users keep personal libraries. Start the Server after selecting R."];
+    location.frame = NSMakeRect(24, 218, 690, 60);
+    [window.contentView addSubview:location];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 55, 690, 155)];
+diff --git a/src/cpp/server/extras/macos/ServerLibrary.h b/src/cpp/server/extras/macos/ServerLibrary.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8351f7091cc4afaaf94db0085fa3c6cadabe3f2a
+--- /dev/null
++++ b/src/cpp/server/extras/macos/ServerLibrary.h
+@@ -0,0 +1,10 @@
++/* Copyright (C) 2026 by Posit Software, PBC
++ * Licensed under the GNU Affero General Public License, version 3. */
++#import <Cocoa/Cocoa.h>
++
++NSString *RStudioSharedLibraryCommands(NSString *source, NSString *operation,
++                                      NSString *username, NSString *value,
++                                      NSString **error);
++@interface ServerLibraryController : NSWindowController <NSTextFieldDelegate>
++- (instancetype)initWithUsername:(NSString *)username;
++@end
+diff --git a/src/cpp/server/extras/macos/ServerLibrary.m b/src/cpp/server/extras/macos/ServerLibrary.m
+new file mode 100644
+index 0000000000000000000000000000000000000000..1409a7d2b4a09396e11977353071373a171235bc
+--- /dev/null
++++ b/src/cpp/server/extras/macos/ServerLibrary.m
+@@ -0,0 +1,209 @@
++/* Copyright (C) 2026 by Posit Software, PBC
++ * Licensed under the GNU Affero General Public License, version 3. */
++#import "ServerLibrary.h"
++
++static NSString *shellQuote(NSString *value)
++{
++   return [NSString stringWithFormat:@"'%@'", [value stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
++}
++
++static BOOL matches(NSString *value, NSString *expression)
++{
++   NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:expression options:0 error:nil];
++   return [pattern numberOfMatchesInString:value options:0 range:NSMakeRange(0, value.length)] == 1;
++}
++
++NSString *RStudioSharedLibraryCommands(NSString *source, NSString *operation,
++                                      NSString *username, NSString *value,
++                                      NSString **error)
++{
++   NSString *problem = nil;
++   NSString *library = nil;
++   BOOL needsLibrary = [@[@"grant", @"revoke", @"r-example"] containsObject:operation];
++   if (needsLibrary && [source isEqualToString:@"homebrew"])
++   {
++      if (!matches(value, @"\\A[0-9]+\\.[0-9]+\\z"))
++         problem = @"Enter the R major.minor version, for example 4.6.";
++      else
++         library = [NSString stringWithFormat:@"/opt/homebrew/lib/R/%@/site-library", value];
++   }
++   else if (needsLibrary && [source isEqualToString:@"conda"])
++   {
++      if (!value.isAbsolutePath || [value isEqualToString:@"/"] ||
++          [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
++          [value.pathComponents containsObject:@".."] || [value.pathComponents containsObject:@"."])
++         problem = @"Enter an absolute Conda environment path without control characters, . or ...";
++      else
++         library = [value stringByAppendingPathComponent:@"lib/R/rstudio-library"];
++   }
++   else if (needsLibrary)
++      problem = @"Choose Homebrew or Conda.";
++
++   NSArray *operations = @[@"create-group", @"add-user", @"remove-user", @"grant", @"revoke", @"r-example"];
++   if (![operations containsObject:operation])
++      problem = @"Choose a supported sharing operation.";
++   if (([operation isEqualToString:@"add-user"] || [operation isEqualToString:@"remove-user"]) &&
++       (!matches(username, @"^[a-z][a-z0-9_]{0,30}$") ||
++        [username rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound))
++      problem = @"Enter a lowercase account name beginning with a letter (maximum 31 characters).";
++   if (problem)
++   {
++      if (error) *error = problem;
++      return nil;
++   }
++
++   if ([operation isEqualToString:@"create-group"])
++      return @"# Run in your own Terminal. Creating a supplementary group does not\n"
++              "# enroll users, change their primary groups or enable library sharing.\n"
++              "if /usr/bin/dscl /Local/Default -read /Groups/rstudio >/dev/null 2>&1; then\n"
++              "  /usr/bin/dscl /Local/Default -read /Groups/rstudio\n"
++              "else\n"
++              "  sudo /usr/sbin/dseditgroup -o create -r 'RStudio shared R library users' rstudio\n"
++              "fi\n";
++   if ([operation isEqualToString:@"add-user"] || [operation isEqualToString:@"remove-user"])
++      return [NSString stringWithFormat:
++         @"# The rstudio group must already exist. Primary group and hidden status\n"
++          "# are preserved. Quit the user's R session and reconnect afterwards.\n"
++          "sudo /usr/sbin/dseditgroup -o edit %@ %@ -t user rstudio\n"
++          "/usr/sbin/dseditgroup -o checkmember -m %@ rstudio\n",
++          [operation isEqualToString:@"add-user"] ? @"-a" : @"-d",
++          shellQuote(username), shellQuote(username)];
++   if ([operation isEqualToString:@"r-example"])
++   {
++      NSString *rPath = [library stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
++      rPath = [rPath stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
++      return [NSString stringWithFormat:
++         @"# R code: run inside the user's R session after granting group access.\n"
++          "# .libPaths()[1] is the default installation destination.\n"
++          "shared <- \"%@\"\n"
++          "if (dir.exists(shared) && file.access(shared, 2L) == 0L) {\n"
++          "  .libPaths(c(shared, .libPaths()))\n"
++          "}\n"
++          ".libPaths()\n\n"
++          "# Install to the shared library explicitly:\n"
++          "install.packages(\"PACKAGE_NAME\", lib = shared)\n\n"
++          "# To choose shared installs by default in future Homebrew R sessions,\n"
++          "# put the guarded .libPaths() block above in your own ~/.Rprofile.\n"
++          "# User/project profiles and renv can choose other library paths.\n", rPath];
++   }
++
++   NSString *directoryACL = @"group:rstudio allow list,search,read,write,append,execute,delete_child,readattr,writeattr,readextattr,writeextattr,readsecurity,file_inherit,directory_inherit";
++   NSString *fileACL = @"group:rstudio allow read,write,append,execute,readattr,writeattr,readextattr,writeextattr,readsecurity";
++   BOOL grant = [operation isEqualToString:@"grant"];
++   return [NSString stringWithFormat:
++      @"# Run in your own Terminal after creating the rstudio group.\n"
++       "# Review the path. Only this R package library is affected.\n"
++       "# Members can change shared packages; use a mutually trusted group.\n"
++       "LIB=%@\n"
++       "/usr/bin/dscl /Local/Default -read /Groups/rstudio >/dev/null || exit 1\n"
++       "[ -d \"$LIB\" ] && [ ! -L \"$LIB\" ] || { echo 'Expected an existing, non-symlink package library'; exit 1; }\n"
++       "/bin/ls -lde \"$LIB\"\n"
++       "# find -P does not follow symlinks into other directories.\n"
++       "sudo /usr/bin/find -P \"$LIB\" -type d -exec /bin/chmod %@ %@ {} +\n"
++       "sudo /usr/bin/find -P \"$LIB\" -type f -exec /bin/chmod %@ %@ {} +\n"
++       "/bin/ls -lde \"$LIB\"\n\n"
++       "%@",
++       shellQuote(library), grant ? @"+a" : @"-a", shellQuote(directoryACL),
++       grant ? @"+a" : @"-a", shellQuote(fileACL),
++       grant
++          ? @"# Directory ACLs are inherited by new packages, including when umask is 077.\n# Granting access does not change Homebrew R's default .libPaths() order.\n# Conda sessions use the shared default only for writable rstudio group members.\n"
++          : @"# This removes the listed rstudio group grants, including inherited entries.\n# Existing ownership and other ACLs are preserved. Package owners may still\n# modify their own files. Missing entries may produce a 'not found' message.\n"];
++}
++
++@interface ServerLibraryController ()
++@property(strong) NSPopUpButton *source;
++@property(strong) NSPopUpButton *operation;
++@property(strong) NSTextField *username;
++@property(strong) NSTextField *value;
++@property(strong) NSTextField *valueLabel;
++@property(strong) NSTextView *commands;
++@end
++
++@implementation ServerLibraryController
++- (instancetype)initWithUsername:(NSString *)username
++{
++   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 780, 690)
++      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
++      backing:NSBackingStoreBuffered defer:NO];
++   self = [super initWithWindow:window];
++   if (!self) return nil;
++   window.title = @"Shared R Library Help";
++   [window center];
++   NSView *view = window.contentView;
++   NSTextField *info = [NSTextField wrappingLabelWithString:
++      @"Sharing is optional. These commands create an rstudio supplementary group and grant access to a package-library folder. Run only the commands you choose in your own Terminal. R binaries, Conda packages, primary groups and private homes remain administrator-managed."];
++   info.frame = NSMakeRect(24, 593, 730, 75);
++   [view addSubview:info];
++   self.source = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 551, 350, 30) pullsDown:NO];
++   [self.source addItemsWithTitles:@[@"Homebrew R site library", @"Conda R shared package library"]];
++   self.source.target = self;
++   self.source.action = @selector(changeSource:);
++   [view addSubview:self.source];
++   self.operation = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(390, 551, 365, 30) pullsDown:NO];
++   [self.operation addItemsWithTitles:@[@"Create Sharing Group", @"Add User to Group", @"Remove User from Group",
++                                      @"Grant Library Access", @"Remove Group ACL", @"R Library Usage"]];
++   self.operation.target = self;
++   self.operation.action = @selector(updateCommands:);
++   [view addSubview:self.operation];
++   NSTextField *account = [NSTextField labelWithString:@"Account name"];
++   account.frame = NSMakeRect(24, 513, 160, 22);
++   [view addSubview:account];
++   self.username = [[NSTextField alloc] initWithFrame:NSMakeRect(190, 510, 560, 27)];
++   self.username.stringValue = username ?: @"rstudio_alice";
++   self.username.delegate = self;
++   [view addSubview:self.username];
++   self.valueLabel = [NSTextField labelWithString:@"R major.minor"];
++   self.valueLabel.frame = NSMakeRect(24, 473, 160, 22);
++   [view addSubview:self.valueLabel];
++   self.value = [[NSTextField alloc] initWithFrame:NSMakeRect(190, 470, 560, 27)];
++   self.value.delegate = self;
++   [view addSubview:self.value];
++   NSTextField *explanation = [NSTextField wrappingLabelWithString:
++      @"Library write permission and the default installation path are separate. Homebrew uses site-library; Conda uses lib/R/rstudio-library. Never grant write access to the whole Homebrew/Conda installation or R's base library. Group changes require a new R session."];
++   explanation.frame = NSMakeRect(24, 392, 730, 66);
++   [view addSubview:explanation];
++   NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 69, 730, 310)];
++   scroll.hasVerticalScroller = YES;
++   scroll.hasHorizontalScroller = YES;
++   scroll.borderType = NSBezelBorder;
++   self.commands = [[NSTextView alloc] initWithFrame:scroll.bounds];
++   self.commands.editable = NO;
++   self.commands.richText = NO;
++   self.commands.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
++   self.commands.autoresizingMask = NSViewWidthSizable;
++   scroll.documentView = self.commands;
++   [view addSubview:scroll];
++   NSButton *copy = [NSButton buttonWithTitle:@"Copy Commands" target:self action:@selector(copyCommands:)];
++   copy.frame = NSMakeRect(530, 21, 225, 32);
++   [view addSubview:copy];
++   [self changeSource:nil];
++   return self;
++}
++- (void)changeSource:(id)sender
++{
++   BOOL conda = self.source.indexOfSelectedItem == 1;
++   self.valueLabel.stringValue = conda ? @"Environment folder" : @"R major.minor";
++   NSString *prefix = [NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix"
++      encoding:NSUTF8StringEncoding error:nil];
++   prefix = [prefix stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
++   self.value.stringValue = conda ? (prefix.length ? prefix : @"/Library/RStudioServer/conda-envs/shared-r") : @"4.6";
++   [self updateCommands:nil];
++}
++- (void)controlTextDidChange:(NSNotification *)notification { [self updateCommands:nil]; }
++- (void)updateCommands:(id)sender
++{
++   NSArray *operations = @[@"create-group", @"add-user", @"remove-user", @"grant", @"revoke", @"r-example"];
++   NSString *error = nil;
++   self.commands.string = RStudioSharedLibraryCommands(
++      self.source.indexOfSelectedItem == 1 ? @"conda" : @"homebrew",
++      operations[self.operation.indexOfSelectedItem], self.username.stringValue,
++      self.value.stringValue, &error) ?: error;
++   self.username.enabled = self.operation.indexOfSelectedItem == 1 || self.operation.indexOfSelectedItem == 2;
++   self.value.enabled = self.operation.indexOfSelectedItem >= 3;
++}
++- (void)copyCommands:(id)sender
++{
++   [NSPasteboard.generalPasteboard clearContents];
++   [NSPasteboard.generalPasteboard setString:self.commands.string forType:NSPasteboardTypeString];
++}
++@end

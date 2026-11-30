@@ -172,13 +172,79 @@ preserves other settings, and saves the previous rserver.conf before replacing i
 
     sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server configure-network 127.0.0.1 8787
 
+## Optional package-library sharing with an rstudio group
+
+macOS supports supplementary local groups and inheritable file-system ACLs.
+**Admin Info → Shared R Library Help…** generates commands for creating the
+`rstudio` group, adding/removing a user, granting/removing package-library ACLs,
+and choosing a library inside R. The window only displays/copies commands;
+administrators choose which ones to run in their own Terminal. Creating an
+account, creating a group, or selecting Conda R does not enable shared writes.
+
+The group supplements each account's existing groups. It does not change its
+UID, primary `staff` group, hidden status, private home or authentication policy.
+For example, after creating the group, an administrator can enroll an account:
+
+```sh
+sudo /usr/sbin/dseditgroup -o create -r 'RStudio shared R library users' rstudio
+sudo /usr/sbin/dseditgroup -o edit -a r_user1 -t user rstudio
+/usr/sbin/dseditgroup -o checkmember -m r_user1 rstudio
+```
+
+Inspect a pre-existing group instead of recreating it. Quit the user's R session
+and reconnect after changing group membership so the new process receives the
+updated supplementary groups. Hiding an account in the login window does not
+affect group membership or permission to use R.
+
+The help window restricts generated library targets to:
+
+| R installation | Package library to share |
+| --- | --- |
+| Homebrew R 4.6 | `/opt/homebrew/lib/R/4.6/site-library` |
+| Selected Conda prefix | `<prefix>/lib/R/rstudio-library` |
+
+For another Homebrew R minor version, edit the version field. The target must
+already exist and must not be a symlink. The ACL commands use `find -P`, affect
+existing directories/files and set directory inheritance for future packages,
+including packages installed with a restrictive umask. Other ACLs and ownership
+are preserved. Do not grant access to the whole Homebrew/Conda prefix or to R's
+base package directory (`lib/R/library`).
+
+Write access and default installation location are separate. Homebrew R normally
+places a user's home library first, even if the shared site library is writable.
+Users can choose the shared destination explicitly:
+
+```r
+shared <- "/opt/homebrew/lib/R/4.6/site-library"
+install.packages("PACKAGE_NAME", lib = shared)
+```
+
+To prefer it for a session, use this guarded block; users may put it in their own
+`~/.Rprofile` for future sessions. The manager does not edit personal profiles.
+
+```r
+shared <- "/opt/homebrew/lib/R/4.6/site-library"
+if (dir.exists(shared) && file.access(shared, 2L) == 0L) {
+  .libPaths(c(shared, .libPaths()))
+}
+```
+
+**Remove Group ACL** removes the listed `rstudio` grants, including inherited
+entries. Existing file owners may still modify their own files; removing a group
+grant does not revoke ownership. Inspect existing ACLs before changing them.
+Earlier development environments with an `everyone` write ACL require explicit
+review/removal of that broader ACL before access can be limited to `rstudio`.
+Group sharing is for mutually trusted users: any writer can alter code loaded by
+others. R's `00LOCK` directories can cause simultaneous package installs to need
+retrying. User/project startup files and renv remain free to select other libraries.
+
 ## Shared Conda R environment
 
 Open **R Environment…** in the manager to select one Conda environment for every
 Server user. The Server continues to run as one authenticated service; each R
 session still runs under its user's UID and private home.
 
-**Use Shared Environment** accepts an existing administrator-owned arm64 Conda
+**Use Conda R** accepts an existing administrator-owned arm64 Conda
 environment containing R. Miniforge, Miniconda and Anaconda environments use the
 same prefix layout. Choose the environment folder, not its R executable. Paths
 must not contain whitespace or shell metacharacters. **Use System R** restores
@@ -194,9 +260,10 @@ The selected environment uses these settings:
 - A bundled session launcher sets `CONDA_PREFIX`, adds `<prefix>/bin` to `PATH`,
   and restores macOS `DYLD` library paths immediately before executing
   `rsession` as the authenticated user.
-- `R_LIBS_USER`, `R_LIBS` and `--r-libs-user` point to
-  `<prefix>/lib/R/rstudio-library`. This separate directory has inheritable
-  ACLs so users can install/update shared R packages while Conda's
+- For a member of `rstudio` who can write to `<prefix>/lib/R/rstudio-library`,
+  `R_LIBS_USER`, `R_LIBS` and `--r-libs-user` select that shared package library.
+  Other users retain their personal library defaults. The administrator enables
+  group writes separately using **Shared R Library Help…**; Conda's
   `<prefix>/lib/R/library`, R executable and other files stay protected.
 - When the environment contains Python, `RETICULATE_PYTHON` selects it.
 
@@ -205,11 +272,9 @@ hooks. Packages requiring custom activation hooks may need additional setup.
 User/project R startup files and renv remain available; this is a default shared
 library, not a restriction on users choosing project libraries.
 
-Shared R packages are executable code writable by all local users. Enable this
-mode for users who trust one another's package changes. Do not run privileged R
-processes using the shared package library. R's `00LOCK` directories coordinate
-package installation; simultaneous installs of the same package may need retrying.
-Packages in this library are separate from Conda's package records.
+Do not run privileged R processes using the shared package library. Packages in
+this library are separate from Conda's package records. Selecting a Conda R
+installation alone does not create a group or grant shared write permission.
 
 Quit all active R sessions using **Session → Quit Session**, then stop the Server
 before switching R, creating an environment, changing Conda packages or removing
@@ -228,8 +293,9 @@ that request administrator privileges.
 Enter a managed environment name and numeric R/Python versions, then choose
 **Create Environment**. New environments are created under
 `/Library/RStudioServer/conda-envs/<name>` from conda-forge. Creating an environment
-does not select it automatically. Choose its folder with **Use Shared Environment**.
-Only the shared R package library is made writable to users.
+does not select it automatically. Choose its folder with **Use Conda R**.
+The shared R package library is created with ordinary protected permissions;
+administrators may opt in to group writes using the help commands above.
 
 **Install / Update Packages** installs space-separated Conda package specifications
 into that managed environment. Version constraints such as `r-base=4.6` are

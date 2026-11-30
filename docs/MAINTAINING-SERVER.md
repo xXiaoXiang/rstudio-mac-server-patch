@@ -3,10 +3,11 @@
 ## Branches and upstream versions
 
 The current source-only branch is macos-server/shared-conda, based on the
-official v2026.11.0+203 tag. It contains four commits: native dependencies,
+official v2026.11.0+203 tag. It contains five commits: native dependencies,
 Open Directory PAM, the native Server app/package lifecycle, and shared Conda
-environment management. Patch revision 4 adds the R Environment controller,
-privileged Conda helper and user-context session launcher. The older
+environment management, and optional group-based R package sharing help.
+Patch revision 5 adds supplementary-group/ACL help and makes shared Conda package
+writes an administrator opt-in for writable `rstudio` group members. The older
 feature/macos-server and macos-server/2026.11.0-203 branches are retained locally
 for reference; do not export their intermediate documentation changes.
 
@@ -152,6 +153,7 @@ behavior need their own runtime checks; these scripts do not establish them.
 Shared Conda regression checks (no system mutations):
 
     python3 dependencies/osx/test-server-conda.py
+    python3 dependencies/osx/test-server-library.py
 
 The standalone controller compiles with the Conda window. These checks cover
 argument validation, settings restoration, session environment forwarding,

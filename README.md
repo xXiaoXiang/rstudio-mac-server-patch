@@ -23,8 +23,9 @@ Desktop keeps its original `RStudio.app` name; Server installs as
 `RStudioServer.app` with PAM authentication, per-account UIDs, startup approval,
 independent service/startup controls and an Admin Info window for configuration
 and account-management commands. The R Environment window selects a shared Conda R
-installation and manages shared environments with a writable R package library,
-while keeping Conda and R administrator-controlled.
+installation and manages shared environments. Admin Info provides optional
+`rstudio` group commands for sharing an R package library, while Conda and R
+remain administrator-controlled.
 
 Installation and usage: [Server guide](docs/SERVER.md).
 Source branch maintenance: [Maintaining the patches](docs/MAINTAINING-SERVER.md).

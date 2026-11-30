@@ -1,7 +1,7 @@
 From 483600148b4b40adf69021997e57f6aa8b4ea229 Mon Sep 17 00:00:00 2001
 From: macOS Server patch builder <noreply@github.com>
 Date: Fri, 20 Nov 2026 15:27:12 +0800
-Subject: [PATCH 4/4] Manage a shared Conda R environment from the macOS Server
+Subject: [PATCH 4/5] Manage a shared Conda R environment from the macOS Server
  app
 
 ---
