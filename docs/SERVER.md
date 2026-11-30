@@ -258,20 +258,44 @@ can be selected; their Conda packages remain managed by their administrator.
 
 For an environment on an external disk, select the actual environment directory
 (for example, /Volumes/External/conda/envs/shared-r), rather than its parent envs
-directory. If macOS denies disk access, Manager opens **Disk Access Help…**.
-**Copy Command & Open Terminal** is the first action: it copies the requested
-operation without running it. Paste it in Terminal and allow Terminal to access
-the disk if macOS prompts. If Terminal is denied, **Open Privacy Settings** opens
-Files and Folders; enable Terminal's Removable Volumes access if listed, then
-restart Terminal if requested. Server sessions also need disk access for
-RStudioServer separately.
+directory. A successful selection means the configuration was saved; it does not
+verify that the background Server can access the disk. Terminal, Manager's
+administrator shell and the background Server have separate macOS privacy contexts.
+Selecting the folder or running the selection command in Terminal does not grant
+the Server access.
 
-**Choose Environment Folder…** selects the environment path; it does not grant
-access to Manager's administrator shell. The administrator shell can have a
-separate macOS privacy identity (authtrampoline in the observed failure), so
-RStudioServer's own disk grant may not fix operations in Manager. **Retry** is
-available after changing access, and the help can be opened at the bottom of the
-R Environment window. Disk grants do not change file ownership or write modes.
+**Request External Disk Access…** launches the Base app in the foreground to
+read the configured external environment's bin/R script. According to Apple's
+NSRemovableVolumesUsageDescription documentation, accessing an external file
+without implied consent can trigger the system removable-volume prompt. The Base
+app includes a purpose string for that prompt. Choose Allow if macOS asks. Unlike
+a file picker, this action requests access directly from the Base app's identity.
+
+If macOS remembers a previous refusal, it may not ask again. The Base dialog can
+copy this Apple-documented reset command for you to run in your own Terminal:
+
+    /usr/bin/tccutil reset SystemPolicyRemovableVolumes org.rstudio.RStudioServer
+
+Resetting clears this app's existing removable-volume decision; it does not grant
+access. Retry the foreground request afterwards. Do not reset all privacy grants.
+Restart Server and check a new R session after the prompt. A successful foreground
+read does not verify that the background daemon can access the same disk.
+
+In the observed failure, rserver could not read the external bin/R and exited with
+Operation not permitted; Files and Folders did not offer a Removable Volumes switch.
+If the foreground request does not solve background access, **Open Full Disk
+Access** opens that settings page and **Show RStudioServer in Finder** reveals the
+app. Click +, add /Applications/RStudioServer.app, enable it and restart Server.
+This is broad protected-file access and requires the administrator's manual choice.
+The app cannot enable it itself.
+
+To avoid that grant, create an environment on the startup disk outside protected
+folders, such as /Library/RStudioServer/conda-envs. An /opt/conda symlink pointing
+to an external disk still requires access to the external disk. Recreate Conda
+environments at their new prefix rather than moving directories with embedded
+absolute paths. **Copy Command & Open Terminal** can apply configuration if the
+Manager administrator shell is denied; it does not authorize Server disk access.
+Disk grants do not change Unix ownership or write modes.
 
 The manager requests administrator authorization and keeps its window responsive
 while Conda solves/downloads packages. Conda operations use a clean environment,

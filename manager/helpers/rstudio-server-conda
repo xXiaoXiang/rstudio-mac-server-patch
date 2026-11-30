@@ -131,7 +131,10 @@ selectEnvironment() {
  /bin/chmod 644 "$selectionCandidate"
  /bin/mv -f "$selectionCandidate" "$SELECTION"
  /bin/mv -f "$candidate" "$CONFIG_DIR/rserver.conf"
- echo "Selected $PREFIX. Start the Server, then start new R sessions."
+ echo "Configured $PREFIX. Start the Server, then start new R sessions."
+ if [[ "$PREFIX" = /Volumes/* ]]; then
+  echo 'External disk: configuration saved; background Server disk access has not been verified. If Server exits with Operation not permitted, enable RStudioServer.app in System Settings > Privacy & Security > Full Disk Access, then stop/start Server. Folder selection and Terminal access do not authorize the background service. Alternatively use an environment on the startup disk outside protected folders.'
+ fi
 }
 useSystemR() {
  checkStopped

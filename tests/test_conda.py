@@ -124,6 +124,28 @@ selectEnvironment "$PREFIX"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not the parent envs folder", result.stderr)
 
+    def test_external_selection_reports_configuration_without_claiming_server_access(self):
+        (self.config / "rserver.conf").write_text("www-port=8787\n")
+        launcher = self.directory / "rsession-conda"
+        launcher.touch()
+        launcher.chmod(0o755)
+        result = self.shell('CONFIG_DIR=' + shlex.quote(str(self.config)) +
+                            '\nSCRIPT_DIR=' + shlex.quote(str(self.directory)) + '''
+SELECTION="$CONFIG_DIR/shared-conda-prefix"
+SNAPSHOT="$CONFIG_DIR/.shared-conda-original"
+checkStopped() { :; }
+validateEnvironment() { PREFIX="$1"; }
+prepareLibrary() { :; }
+secureFile() { :; }
+selectEnvironment /Volumes/External/conda/envs/shared-r
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("background Server disk access has not been verified", result.stdout)
+        self.assertIn("Full Disk Access", result.stdout)
+        self.assertIn("Terminal access do not authorize", result.stdout)
+        self.assertEqual((self.config / "shared-conda-prefix").read_text(),
+                         "/Volumes/External/conda/envs/shared-r\n")
+
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS arm64 R library validation")
     def test_select_accepts_user_owned_environment_under_writable_parent(self):
         prefix = self.prefix.resolve()
