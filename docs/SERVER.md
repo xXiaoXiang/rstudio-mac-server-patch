@@ -52,6 +52,26 @@ Manager when it is installed.
 
 Service commands remain available without Manager:
 
+If Manager is absent or fails to launch, opening RStudioServer.app shows the
+Server process and automatic-startup states, selectable CLI instructions, Copy
+Commands, a Login Items settings shortcut, and Refresh Status. The process state
+does not establish HTTP readiness. `approval-required` means macOS is waiting for
+background-item approval; it does not mean that the Server is running.
+The same instructions are available without opening a window:
+
+```sh
+/Applications/RStudioServer.app/Contents/MacOS/RStudioServer --service-help
+sudo /Applications/RStudioServer.app/Contents/MacOS/RStudioServer --enable-service
+# Approve RStudio Server in System Settings > General > Login Items & Extensions.
+sudo /Applications/RStudioServer.app/Contents/MacOS/RStudioServer --disable-service
+```
+
+Run each command only for the operation you intend. Enabling startup can return
+exit 3 while approval is pending; approve the background item before starting.
+Disabling startup unregisters/stops the job. A manual start does not enable
+startup at boot. After approval, use the commands below and verify the configured
+HTTP address (the default is http://127.0.0.1:8787/).
+
 ```sh
 sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server start
 sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server stop
