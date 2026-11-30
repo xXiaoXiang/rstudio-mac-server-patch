@@ -5,28 +5,20 @@
     11
   ],
   "tested_release": "v2026.11.0+203",
-  "revision": 5,
+  "revision": 6,
   "base_commit": "187ef1689bea1e8a4724e478a23ad8d390678d0f",
   "patches": [
     {
       "file": "0001-Default-macOS-dependencies-to-the-native-architectur.patch",
-      "sha256": "614fb2004bd00429214aa966b10a9f8ec0d3eed867b2e53d8922aa19721a8bcc"
+      "sha256": "eca44ef763dd24838641aa8b219075559f571ea1ab67db7c601e62125db42bf8"
     },
     {
       "file": "0002-Authenticate-macOS-Server-users-through-Open-Directo.patch",
-      "sha256": "94d1f24452c9e1078f759b65c3bed77880bee7b835115eb7d954912e281e11e5"
+      "sha256": "7289bab325503b197051f6a838ec87243617178e43057fc37dc985b2294cf0e1"
     },
     {
-      "file": "0003-Add-native-macOS-Server-app-with-service-and-account.patch",
-      "sha256": "6a3c8c14d36dd23fccae284357304b7124268f069f7ce72d69952d4b1b0ae1dd"
-    },
-    {
-      "file": "0004-Manage-a-shared-Conda-R-environment-from-the-macOS-S.patch",
-      "sha256": "ae18f464ba5fa8c765710600d31582b98aeb7214a294069ef9070163df39c487"
-    },
-    {
-      "file": "0005-Make-shared-R-libraries-an-optional-supplementary-gr.patch",
-      "sha256": "10078900cb338f97ca6e652f98516778a1cf1bcc557251041ad883a9d56d6680"
+      "file": "0003-Package-an-independent-macOS-Server-Base-with-a-stab.patch",
+      "sha256": "ef8e45360acebc3cf2d6303799d965ee95cb38dc1568233b6136fdd24def73fe"
     }
   ]
 }

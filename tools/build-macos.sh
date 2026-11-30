@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a complete Server PKG; the optional account/service test scripts are not run.
+# Build an independent Server Base PKG; the optional account/service test scripts are not run.
 set -euo pipefail
 if [ "$#" -ne 3 ]; then
   echo 'Usage: bash tools/build-macos.sh SOURCE UPSTREAM_TAG OUTPUT_DIRECTORY' >&2

@@ -1,4 +1,4 @@
-name: Build and publish macOS Server
+name: Build and publish macOS Server Base
 
 on:
   schedule:
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-server-release
+  group: macos-server-base-release
   cancel-in-progress: false
 
 jobs:
@@ -27,10 +27,15 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
+      base_commit: ${{ steps.source.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: server-base
           persist-credentials: false
+      - name: Pin Server Base branch commit
+        id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Find unpublished numeric release tags
         id: plan
         env:
@@ -50,10 +55,11 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 180
     steps:
-      - name: Check out patch repository
+      - name: Check out pinned Server Base patches
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: patch-repo
+          ref: ${{ needs.plan.outputs.base_commit }}
           persist-credentials: false
       - name: Check out official RStudio release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,7 +81,7 @@ jobs:
             upstream/dependencies/common/node
             upstream/dependencies/common/gwtproject
           key: macos-26-arm64-v2-${{ matrix.artifact }}-${{ hashFiles('upstream/dependencies/tools/rstudio-tools.sh', 'upstream/dependencies/common/install-*', 'upstream/dependencies/osx/install-*') }}
-      - name: Install arm64 dependencies and build complete Server PKG
+      - name: Install arm64 dependencies and build Server Base PKG
         env:
           UPSTREAM_TAG: ${{ matrix.tag }}
           BUILD_JOBS: '3'
@@ -109,6 +115,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.plan.outputs.base_commit }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -118,12 +125,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_REPOSITORY: ${{ github.repository }}
-          PATCH_COMMIT: ${{ github.sha }}
+          PATCH_COMMIT: ${{ needs.plan.outputs.base_commit }}
           UPSTREAM_TAG: ${{ matrix.tag }}
-          MAKE_LATEST: ${{ matrix.make_latest }}
         shell: bash
         run: |
-          args=()
-          if [ "$MAKE_LATEST" = true ]; then args+=(--latest); fi
           python3 tools/release.py publish --repository "$TARGET_REPOSITORY" \
-            --commit "$PATCH_COMMIT" --tag "$UPSTREAM_TAG" --output dist "${args[@]}"
+            --commit "$PATCH_COMMIT" --tag "$UPSTREAM_TAG" --output dist

@@ -1,162 +1,108 @@
-# Maintaining the macOS Server patches
+# Maintaining Server Base and Manager
 
-## Branches and upstream versions
+## Branch ownership
 
-The current source-only branch is macos-server/shared-conda, based on the
-official v2026.11.0+203 tag. It contains five commits: native dependencies,
-Open Directory PAM, the native Server app/package lifecycle, and shared Conda
-environment management, and optional group-based R package sharing help.
-Patch revision 5 adds supplementary-group/ACL help and makes shared Conda package
-writes an administrator opt-in for writable `rstudio` group members. The older
-feature/macos-server and macos-server/2026.11.0-203 branches are retained locally
-for reference; do not export their intermediate documentation changes.
+`main` is the default Manager development branch. It was fast-forwarded from
+`dev/shared-conda-r`, which already contained the former `main` release/workflow
+fixes. The old branch remains intact. Manager Objective-C sources, its account and
+Conda helpers, tests and packaging are maintained directly under `manager/`,
+`tests/` and `tools/`.
 
-The small patch repository keeps the guides in docs/ and exports only source
-and build revisions. It does not need a full upstream fork. On another Mac,
-follow the repository README to fetch an official tag and apply the manifest.
+`server-base` owns the checksummed RStudio patch series and Server release tools.
+Its source branch in the local ignored RStudio checkout is `macos-server/base`,
+based on `v2026.11.0+203`: native dependencies, Open Directory authentication, and
+the independent Base package/service interface. Patch revision 6 contains no
+management window, user-management implementation or Conda-management UI.
+The former combined source branch `macos-server/shared-conda` remains intact.
 
-To review the current source branch from its RStudio checkout:
+GitHub only schedules workflows from its default branch. Therefore the two build
+workflow definitions live on `main`; the Base workflow checks out `server-base`
+and passes that exact commit to all build and publication jobs. A copy of the
+Base workflow on `server-base` also permits dispatch there. When changing that
+workflow, synchronize both copies. The Base branch has its own validation workflow.
 
-    git log --reverse --oneline v2026.11.0+203..macos-server/shared-conda
-    git diff --stat v2026.11.0+203 macos-server/shared-conda
+## Stable installation/service interface
 
-The version shown in the app must come from the selected official tag's version
-metadata. Changing a development build's display version does not make it a
-release build. The 2026.11.0+203 build uses the exact official source tag plus
-the macOS patches, then sets RSTUDIO_VERSION_MAJOR/MINOR/PATCH/SUFFIX explicitly.
+Base keeps `/Applications/RStudioServer.app`, bundle ID `org.rstudio.RStudioServer`,
+PKG ID `org.rstudio.RStudioServer.pkg`, service label `com.rstudio.launchd.rserver`
+and the existing `/etc/rstudio`, state/database/log paths. Its small native
+`Contents/MacOS/RStudioServer` host owns SMAppService registration and exposes
+`--service-status`, `--enable-service`, `--disable-service` and `--validate-network`.
+Exit 3 when enabling means macOS approval is required. The installer must not claim
+the daemon is running before approval. Fresh installations request startup;
+upgrades preserve the previously disabled/enabled choice.
 
-## Build the prepared release branch
+Manager has a separate bundle and PKG identity,
+`org.rstudio.RStudioServerManager`, and `/Applications/RStudioServerManager.app`.
+It calls the installed Base's service interface rather than registering a daemon
+under its own bundle. The Manager-only installer only updates its app and helpers;
+it must not replace Base, mutate settings, require R sessions to quit, register a
+service, or restart Server. Its own UI must be closed before replacement.
 
-From the development checkout:
+Manager owns `rstudio-server-users`, `rstudio-server-conda` and `rsession-conda`
+inside its bundle. The Conda wrapper executes the installed Base's real rsession,
+so it can be updated with Manager. Base retains a tiny forwarding wrapper at the
+old Conda launcher path for preview configurations. The Base admin CLI forwards
+account/Conda commands to Manager; its service/configuration commands are independent.
+Base's installation-only account/directory primitives do not include Manager's
+interactive user-management implementation.
 
-    cd ../rstudio-2026.11.0-203
-    git status --short --branch
-    git describe --tags --match 'v2026.*' --always
+A Full PKG is an ordered product containing the two original component PKGs.
+It preserves their component receipts and the Server Base payload/signature;
+it does not unpack/rewrite the Server app or compile Server again.
 
-Check out the release source plus our patches, then set its build metadata.
-Changing metadata on the development source alone does not make it release
-source. Without metadata, CMake uses the current year/month and
-999-dev+999, even when the source came from a release tag.
+## Release Manager
 
-Use one Terminal session for configure, build and packaging, keeping these
-variables exported so an automatic CMake reconfigure retains the correct version:
+1. Update `manager/VERSION` with a new stable semantic version and make the feature
+   changes on `main`.
+2. Run `bash tools/build-manager.sh "$(cat manager/VERSION)" dist` and
+   `python3 -m unittest discover -s tests -v`. CI additionally checks release logic
+   on Linux; macOS checks compile/package the actual app and exercise its helpers.
+3. Commit/push `main`, then push the matching `manager-vX.Y.Z` tag. This builds and
+   publishes Manager-only and Full installers. The first Manager release requires
+   a published `server-v*` Base with provenance and checksums.
 
-    export RSTUDIO_VERSION_MAJOR=2026
-    export RSTUDIO_VERSION_MINOR=11
-    export RSTUDIO_VERSION_PATCH=0
-    export RSTUDIO_VERSION_SUFFIX='+203'
-    export JAVA_HOME=/opt/homebrew/opt/openjdk@17
-    export PATH="/opt/homebrew/bin:$PATH"
+The Full variant uses the numerically newest stable Base. A missing or incomplete
+newest Base fails validation instead of silently using an older one. Manager source
+commits and tags are immutable; publication verifies every uploaded asset digest
+before editing the release or removing an obsolete Full variant. The automatic
+Base-completion trigger refreshes the latest published Manager using its existing
+source tag and skips when that Base is already included.
 
-Install dependencies from the release checkout, rather than assuming the
-development dependencies match. This release pins Node 24.22.1, GWT
-2.13.1-montauk-daisy-4, Quarto 1.10.19 and the montauk-daisy Panmirror branch;
-the development snapshot uses newer versions. A configure step can succeed with
-shared development tools even though the later UI build or package is wrong.
+Manual dispatch can build without publishing. Keep Manager versioning independent
+of RStudio: do not change Server metadata or re-export its patches for UI features.
 
-Use a separate tools root so installing the release's Quarto and other mutable
-dependencies does not replace the development tools. The installer may request
-administrator authentication for system paths. Run it as your normal user;
-its individual steps use sudo where needed. This does not install the Server app.
+## Release or rebase Server Base
 
-    export RSTUDIO_TOOLS_ROOT=/opt/rstudio-tools/releases/2026.11.0-203/arm64
-    (cd dependencies/osx && ./install-dependencies-osx --arch=arm64)
+Use a separate worktree so Manager work is unaffected:
 
-The release installer also prepares Node/Yarn, GWT and Panmirror inside this
-worktree, preventing their fallback to the development checkout. For only the
-Node/Yarn installation, use (cd dependencies/common && ./install-npm-dependencies).
-Do not substitute that narrower step for all the release dependencies.
+```sh
+git worktree add ../rstudio-server-base server-base
+cd ../rstudio-server-base
+git clone --depth=1 --branch 'v2026.11.0+203' https://github.com/rstudio/rstudio.git upstream
+python3 tools/release.py apply --source upstream --tag 'v2026.11.0+203'
+bash tools/build-macos.sh "$PWD/upstream" 'v2026.11.0+203' "$PWD/dist"
+```
 
-    cmake -S . -B build-macos-server -G Ninja \
-      -DRSTUDIO_TARGET=Server \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_OSX_ARCHITECTURES=arm64 \
-      -DCMAKE_INSTALL_PREFIX=/Applications \
-      -DRSTUDIO_TOOLS_ROOT="$RSTUDIO_TOOLS_ROOT" \
-      -DRSTUDIO_UNIT_TESTS_DISABLED=ON \
-      -DGWT_BUILD=ON
-    cmake --build build-macos-server --parallel 4
-    bash package/osx-server/build-pkg.sh build-macos-server \
-      build-macos-server/RStudioServer-2026.11.0-203-arm64.pkg
+Rebase the maintained RStudio source branch using its explicit upstream boundary,
+not unrelated upstream development history. Export only the focused commits:
 
-Configure should print Building RStudio 2026.11.0+203. This makes a custom macOS
-Server build based on the official source release. The native C++ unit suite was
-disabled in the original VM build; omit RSTUDIO_UNIT_TESTS_DISABLED to enable it.
-The checks below do not substitute for that suite or live multi-user testing.
+```sh
+python3 tools/export-patches.py --source /path/to/rstudio-source \
+  --base v2026.11.0+203 --branch macos-server/base --revision 6
+```
 
-Use a separate shell for a different version, or unset the four RSTUDIO_VERSION_*
-variables before reconfiguring a development build. Never reuse a CMake build
-directory from a different checkout or upstream version.
+Increment the revision when Base patches change. Weekly detection only builds new
+upstream versions; use an explicit `upstream_tag` workflow dispatch to replace an
+existing Base after a deliberate Base fix. The `server-v*` tag's original source
+snapshot remains fixed; provenance links the exact replacement patch commit.
+Before the first split release, dispatch the Base workflow once. Existing legacy
+all-in-one releases are preserved rather than reclassified as Base packages.
 
-## Rebase the patches onto another release
-
-First finish/commit current edits and verify git status is clean. From the
-original development checkout, fetch the actual upstream tag and create a copy
-of the patch branch. Replace NEW_TAG, NEW_BRANCH and NEW_WORKTREE with the desired
-tag and unused local names:
-
-    git fetch --no-tags --depth=1 origin tag NEW_TAG
-    git branch NEW_BRANCH macos-server/shared-conda
-    git worktree add NEW_WORKTREE NEW_BRANCH
-    cd NEW_WORKTREE
-    git rebase --onto NEW_TAG v2026.11.0+203
-
-The old upstream tag is the essential rebase boundary: it excludes unrelated
-upstream development history. These commands leave the current source branch
-unchanged and put the rebased commits on NEW_BRANCH.
-
-For conflicts, retain upstream changes and reapply only the macOS-specific
-behavior. Inspect git diff --name-only --diff-filter=U, edit the conflicted files,
-git add the resolved paths, then git rebase --continue. git rebase --abort restores
-the copied branch to its starting state. Do not copy whole files from a newer
-upstream development checkout to resolve a release conflict.
-
-Keep new macOS changes in focused commits on the canonical feature branch;
-cherry-pick those commits onto release branches as needed. Do not merge unrelated
-upstream development history into release branches. Build products, downloaded
-dependencies, generated UI files and PKGs remain ignored and outside the commits.
-
-After a successful port, export from the new tag to the new branch using
-explicit --base and --branch arguments. Increment the patch manifest revision
-before publishing another package for an already published upstream release.
-Keep all guide changes here in docs/, outside the source patches.
-
-## Optional developer checks after a port
-
-These scripts are opt-in diagnostics, not required build or installation steps.
-They are not called automatically. Ordinary rebases, documentation edits, version
-changes, dependency installations and repeat builds do not require rerunning them.
-Use them when investigating changes to the integration/administration behavior
-they cover. The live account/PAM probe in SERVER.md is also optional and should
-only be run when an administrator deliberately chooses that validation.
-
-    python3 dependencies/osx/test-server-integration.py
-    python3 dependencies/osx/test-server-administration.py
-    git diff --check
-
-The native control app can also be built without the full Server dependencies:
-
-    cmake -S src/cpp/server/extras/macos -B build-server-control -G Ninja \
-      -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
-    cmake --build build-server-control
-    RSTUDIO_SERVER_CONTROL="$PWD/build-server-control/RStudioServer.app/Contents/MacOS/RStudioServer" \
-      python3 dependencies/osx/test-server-administration.py
-
-That environment variable lets the native address/port validation tests use the
-standalone controller; otherwise they use the full Server build, or skip that
-one test when no compiled controller exists. The standalone app is not a complete
-Server installation. Building the full Server/UI and installing the package are
-separate from these diagnostics. If live authentication/session validation is
-desired, SERVER.md documents the optional PAM/HTTP probe. Reboot and uninstall
-behavior need their own runtime checks; these scripts do not establish them.
-
-Shared Conda regression checks (no system mutations):
-
-    python3 dependencies/osx/test-server-conda.py
-    python3 dependencies/osx/test-server-library.py
-
-The standalone controller compiles with the Conda window. These checks cover
-argument validation, settings restoration, session environment forwarding,
-active-environment protection and package preservation during removal. Live
-Conda creation, multi-user package writes and full Server sessions still require
-runtime testing after building and installing the complete app.
+Account/PAM HTTP probes and reboot/uninstall tests require an administrator-chosen
+VM run. They are separate from compile/packaging tests. On 2026-11-30 the real
+`r_user1` (UID 502) temporary group/ACL probe passed: denial before grant, inherited
+write access, nonmember denial, package install/load in the shared default library,
+and denial after membership removal. Temporary group and library cleanup was
+confirmed. This validates ACL/library behavior, not installation of the newly
+split Base/Full package or reboot behavior.

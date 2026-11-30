@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source", type=Path, required=True)
 parser.add_argument("--base", default="v2026.11.0+203")
-parser.add_argument("--branch", default="macos-server/2026.11.0-203-v2")
+parser.add_argument("--branch", default="macos-server/base")
 parser.add_argument("--revision", type=int, required=True)
 args = parser.parse_args()
 if args.revision < 1:

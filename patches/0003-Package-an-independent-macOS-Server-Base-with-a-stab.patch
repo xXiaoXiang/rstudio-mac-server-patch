@@ -1,45 +1,45 @@
-From bfde33d3d38e01935f1fcf58d72071b04a51bd43 Mon Sep 17 00:00:00 2001
-From: Xiao Xiang <baron@macos.shared>
-Date: Tue, 17 Nov 2026 16:18:59 +0800
-Subject: [PATCH 3/5] Add native macOS Server app with service and account
- controls
+From 490a0a4e27e5aaba1207419b97a433973cccf0df Mon Sep 17 00:00:00 2001
+From: Xiang Xiao <baron@XiangdeMBP.bulan>
+Date: Mon, 30 Nov 2026 13:52:25 +0800
+Subject: [PATCH 3/3] Package an independent macOS Server Base with a stable
+ service interface
 
 ---
  cmake/globals.cmake                           |  19 +-
- .../osx/test-server-administration.py         | 203 ++++++++++++
- dependencies/osx/test-server-integration.py   | 146 +++++++++
+ .../osx/test-server-administration.py         | 131 +++++++++++
+ dependencies/osx/test-server-integration.py   | 146 ++++++++++++
+ dependencies/osx/test-server-package.py       |  89 ++++++++
  package/CMakeLists.txt                        |   6 +-
- package/osx-server/build-pkg.sh               |  48 +++
- package/osx-server/scripts/postinstall        |  15 +
- package/osx-server/scripts/preinstall         |  45 +++
- src/cpp/server/CMakeLists.txt                 |  26 +-
- .../extras/admin/rstudio-server-install.mac   | 208 ++++++++++++
- .../extras/admin/rstudio-server-users.mac     | 279 ++++++++++++++++
- .../server/extras/admin/rstudio-server.mac.in | 185 +++++++++--
+ package/osx-server/build-pkg.sh               |  48 ++++
+ package/osx-server/scripts/postinstall        |  20 ++
+ package/osx-server/scripts/preinstall         |  55 +++++
+ src/cpp/server/CMakeLists.txt                 |  26 ++-
+ .../server/extras/admin/rsession-conda.mac    |   3 +
+ .../admin/rstudio-server-install-common.mac   |  31 +++
+ .../extras/admin/rstudio-server-install.mac   | 208 ++++++++++++++++++
+ .../server/extras/admin/rstudio-server.mac.in | 185 ++++++++++++++--
  .../extras/admin/uninstall-rstudio-server.mac |   4 +
  src/cpp/server/extras/conf/rserver-mac.conf   |   5 +
  .../com.rstudio.launchd.rserver.plist.in      |  19 +-
  src/cpp/server/extras/macos/CMakeLists.txt    |  19 ++
- src/cpp/server/extras/macos/Info.plist.in     |  24 ++
- src/cpp/server/extras/macos/ServerAdmin.h     |   8 +
- src/cpp/server/extras/macos/ServerAdmin.m     | 184 +++++++++++
- src/cpp/server/extras/macos/ServerApp.m       | 300 ++++++++++++++++++
+ src/cpp/server/extras/macos/Info.plist.in     |  26 +++
+ src/cpp/server/extras/macos/ServerService.m   | 119 ++++++++++
  src/cpp/session/CMakeLists.txt                |   4 +-
- 20 files changed, 1704 insertions(+), 43 deletions(-)
+ 20 files changed, 1120 insertions(+), 43 deletions(-)
  create mode 100644 dependencies/osx/test-server-administration.py
  create mode 100644 dependencies/osx/test-server-integration.py
+ create mode 100644 dependencies/osx/test-server-package.py
  create mode 100755 package/osx-server/build-pkg.sh
  create mode 100755 package/osx-server/scripts/postinstall
  create mode 100755 package/osx-server/scripts/preinstall
+ create mode 100644 src/cpp/server/extras/admin/rsession-conda.mac
+ create mode 100644 src/cpp/server/extras/admin/rstudio-server-install-common.mac
  create mode 100755 src/cpp/server/extras/admin/rstudio-server-install.mac
- create mode 100755 src/cpp/server/extras/admin/rstudio-server-users.mac
  create mode 100755 src/cpp/server/extras/admin/uninstall-rstudio-server.mac
  create mode 100644 src/cpp/server/extras/conf/rserver-mac.conf
  create mode 100644 src/cpp/server/extras/macos/CMakeLists.txt
  create mode 100644 src/cpp/server/extras/macos/Info.plist.in
- create mode 100644 src/cpp/server/extras/macos/ServerAdmin.h
- create mode 100644 src/cpp/server/extras/macos/ServerAdmin.m
- create mode 100644 src/cpp/server/extras/macos/ServerApp.m
+ create mode 100644 src/cpp/server/extras/macos/ServerService.m
 
 diff --git a/cmake/globals.cmake b/cmake/globals.cmake
 index 8cf634f01ad867489d8481dae4cf2a441b7e3699..986f645904cc005c4e0103fec357bd7b83fc6d55 100644
@@ -83,10 +83,10 @@ index 8cf634f01ad867489d8481dae4cf2a441b7e3699..986f645904cc005c4e0103fec357bd7b
        set(CMAKE_INSTALL_PREFIX "/Applications")
 diff --git a/dependencies/osx/test-server-administration.py b/dependencies/osx/test-server-administration.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..55b31514a5f2751ba5149420a0af265ddd740725
+index 0000000000000000000000000000000000000000..31a8b5e7a6f1a879d46c852d0dda6c6221a5dea7
 --- /dev/null
 +++ b/dependencies/osx/test-server-administration.py
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,131 @@
 +#!/usr/bin/env python3
 +"""Optional developer checks for macOS Server administration safeguards.
 +
@@ -115,7 +115,7 @@ index 0000000000000000000000000000000000000000..55b31514a5f2751ba5149420a0af265d
 +        self.directory = Path(self.temp.name)
 +        self.bin = self.directory / "bin"
 +        self.bin.mkdir()
-+        for name in ("rstudio-server-users", "rstudio-server-install"):
++        for name in ("rstudio-server-install-common", "rstudio-server-install"):
 +            shutil.copyfile(ADMIN / (name + ".mac"), self.bin / name)
 +
 +    def shell(self, body, helper="rstudio-server-users"):
@@ -125,74 +125,12 @@ index 0000000000000000000000000000000000000000..55b31514a5f2751ba5149420a0af265d
 +                              input="source " + shlex.quote(str(self.bin / helper)) +
 +                                    "\nset +e\n" + body + "\n")
 +
-+    def test_account_names_cannot_escape_directory_records(self):
-+        for name in ("../admin", "a/b", "-root", "AUser", "a\nadmin", "a" * 32, ""):
-+            with self.subTest(name=name):
-+                result = self.shell("validateUserName " + shlex.quote(name))
-+                self.assertNotEqual(result.returncode, 0)
-+        self.assertEqual(self.shell("validateUserName rstudio_alice").returncode, 0)
 +
-+    def test_existing_home_and_symlink_are_never_adopted(self):
-+        home = self.directory / "existing home"
-+        home.mkdir()
-+        sentinel = home / "keep"
-+        sentinel.write_text("private data")
-+        symlink = self.directory / "linked home"
-+        symlink.symlink_to(home)
-+        for path in (home, symlink):
-+            result = self.shell("validateHome " + shlex.quote(str(path)))
-+            self.assertNotEqual(result.returncode, 0)
-+            self.assertIn("already exists", result.stderr)
-+        self.assertEqual(sentinel.read_text(), "private data")
 +
-+    def test_relative_and_ambiguous_homes_are_rejected(self):
-+        for path in ("relative/home", "/Users/", "/Users/.", "/Users/..", "/Users/a\nb"):
-+            result = self.shell("validateHome " + shlex.quote(path))
-+            self.assertNotEqual(result.returncode, 0)
 +
-+    def test_other_users_cannot_control_storage_ancestry(self):
-+        result = self.shell("secureDirectory " + shlex.quote(str(self.directory)))
-+        self.assertNotEqual(result.returncode, 0)
-+        self.assertIn("root-owned", result.stderr)
 +
-+    def test_retired_uid_is_not_reused(self):
-+        state = self.directory / "state"
-+        state.mkdir()
-+        (state / "last-uid").write_text("9000\n")
-+        result = self.shell("USER_STATE=" + shlex.quote(str(state)) + '''
-+directoryService() { printf 'root 0\nalice 501\n'; }
-+allocateUid || exit $?
-+printf '%s\n' "$ACCOUNT_UID"
-+allocateUid || exit $?
-+printf '%s\n' "$ACCOUNT_UID"
-+''')
-+        self.assertEqual(result.returncode, 0, result.stderr)
-+        first, second = map(int, result.stdout.splitlines())
-+        self.assertGreater(first, 9000)
-+        self.assertGreater(second, first)
 +
-+    def test_identity_change_prevents_managed_user_mutation(self):
-+        state = self.directory / "state"
-+        state.mkdir()
-+        (state / "alice").write_text("502\noriginal-uuid\n/Users/RStudioHomes/alice\n")
-+        result = self.shell("USER_STATE=" + shlex.quote(str(state)) + '''
-+prepareState() { :; }
-+userAttribute() { if [ "$2" = UniqueID ]; then echo 502; else echo replaced-uuid; fi; }
-+loadManagedUser alice
-+''')
-+        self.assertNotEqual(result.returncode, 0)
-+        self.assertIn("identity changed", result.stderr)
 +
-+    def test_running_process_prevents_user_deletion(self):
-+        result = self.shell('''
-+loadManagedUser() { ACCOUNT_UID=502; }
-+userHasProcesses() { return 0; }
-+directoryService() { echo UNEXPECTED_MUTATION; }
-+deleteUser alice
-+''')
-+        self.assertNotEqual(result.returncode, 0)
-+        self.assertIn("running processes", result.stderr)
-+        self.assertNotIn("UNEXPECTED_MUTATION", result.stdout)
 +
 +    def test_uninstall_preserves_modified_and_unmanaged_configuration(self):
 +        state = self.directory / "state"
@@ -276,16 +214,6 @@ index 0000000000000000000000000000000000000000..55b31514a5f2751ba5149420a0af265d
 +        self.assertEqual(result.stdout.count("www-port="), 1)
 +        self.assertTrue(result.stdout.endswith("www-address=0.0.0.0\nwww-port=8788\n"))
 +
-+    @unittest.skipUnless(CONTROL.exists(), "build the native controller first")
-+    def test_native_network_validation(self):
-+        for address, port, accepted in (("127.0.0.1", "8787", True), ("0.0.0.0", "1", True),
-+                ("::1", "65535", True), (":::1", "8787", False), ("999.0.0.1", "8787", False),
-+                ("", "8787", False), ("127.0.0.1", "1١", False),
-+                ("127.0.0.1\nauth-none=1", "8787", False), ("127.0.0.1", "65536", False),
-+                ("127.0.0.1", "0", False), ("127.0.0.1", "8787;touch /tmp/invalid", False)):
-+            with self.subTest(address=address, port=port):
-+                result = subprocess.run([str(CONTROL), "--validate-network", address, port], capture_output=True)
-+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
 +
 +
 +if __name__ == "__main__":
@@ -442,6 +370,101 @@ index 0000000000000000000000000000000000000000..8d445c3407ea3eead7eec17d7db670bd
 +
 +if __name__ == "__main__":
 +    unittest.main(verbosity=2)
+diff --git a/dependencies/osx/test-server-package.py b/dependencies/osx/test-server-package.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..7dcec86943e8f8614930f416eca47193bb21af45
+--- /dev/null
++++ b/dependencies/osx/test-server-package.py
+@@ -0,0 +1,89 @@
++#!/usr/bin/env python3
++"""Exercise installer startup choices in temporary fixtures, without system changes."""
++import os
++from pathlib import Path
++import shlex
++import subprocess
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parents[2]
++
++
++class PackageLifecycleTests(unittest.TestCase):
++    def setUp(self):
++        self.temp = tempfile.TemporaryDirectory(prefix="rstudio-package-")
++        self.addCleanup(self.temp.cleanup)
++        self.directory = Path(self.temp.name)
++        self.app = self.directory / "Server.app"
++        self.state = self.directory / "state"
++        self.state.mkdir(mode=0o700)
++        self.log = self.directory / "calls"
++
++    def host(self, status="disabled", enable_status=0):
++        path = self.app / "Contents/MacOS/RStudioServer"
++        path.parent.mkdir(parents=True)
++        path.write_text('''#!/bin/bash
++if [ "$1" = --service-status ]; then echo ''' + shlex.quote(status) + '''; exit 0; fi
++printf '%s\n' "$1" >> ''' + shlex.quote(str(self.log)) + '''
++if [ "$1" = --enable-service ]; then exit ''' + str(enable_status) + '''; fi
++''')
++        path.chmod(0o755)
++        admin = self.app / "Contents/Resources/app/bin/rstudio-server"
++        admin.parent.mkdir(parents=True)
++        admin.write_text('#!/bin/bash\nprintf "%s\\n" "$1" >> ' + shlex.quote(str(self.log)) + '\n')
++        admin.chmod(0o755)
++
++    def execute(self, name):
++        script = (ROOT / "package/osx-server/scripts" / name).read_text()
++        script = script.replace("APP=/Applications/RStudioServer.app", "APP=" + shlex.quote(str(self.app)))
++        script = script.replace("STATE=/var/db/rstudio-server", "STATE=" + shlex.quote(str(self.state)))
++        # Only fixture directories owned by this test user are accepted.
++        script = script.replace("= 0 ]", "= " + str(os.getuid()) + " ]")
++        script = script.replace("/usr/bin/codesign", "mock_codesign").replace("/usr/bin/pgrep", "mock_pgrep")
++        script = script.replace("/bin/launchctl", "mock_launchctl")
++        harness = 'mock_codesign() { return 0; }; mock_pgrep() { return 1; }; mock_launchctl() { return 1; }\n'
++        return subprocess.run(["/bin/bash"], input=harness + script, capture_output=True, text=True)
++
++    def test_fresh_install_requests_startup(self):
++        result = self.execute("preinstall")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertTrue((self.state / "upgrade-startup").is_file())
++
++    def test_upgrade_preserves_disabled_startup_and_removes_stale_marker(self):
++        self.host("disabled")
++        (self.state / "upgrade-startup").touch()
++        result = self.execute("preinstall")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertFalse((self.state / "upgrade-startup").exists())
++        self.assertFalse(self.log.exists())
++
++    def test_enabled_upgrade_restores_startup_and_starts_server(self):
++        self.host("enabled")
++        result = self.execute("preinstall")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertTrue((self.state / "upgrade-startup").is_file())
++        result = self.execute("postinstall")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(self.log.read_text().splitlines(), ["--disable-service", "install-service", "--enable-service", "start"])
++        self.assertFalse((self.state / "upgrade-startup").exists())
++
++    def test_approval_pending_is_not_reported_as_running(self):
++        self.host("approval-required", 3)
++        (self.state / "upgrade-startup").touch()
++        result = self.execute("postinstall")
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertIn("Login Items", result.stdout)
++        self.assertEqual(self.log.read_text().splitlines(), ["install-service", "--enable-service"])
++
++    def test_failed_registration_fails_package_and_keeps_retry_marker(self):
++        self.host("disabled", 1)
++        (self.state / "upgrade-startup").touch()
++        result = self.execute("postinstall")
++        self.assertNotEqual(result.returncode, 0)
++        self.assertTrue((self.state / "upgrade-startup").exists())
++        self.assertNotIn("start", self.log.read_text().splitlines())
++
++
++if __name__ == "__main__":
++    unittest.main(verbosity=2)
 diff --git a/package/CMakeLists.txt b/package/CMakeLists.txt
 index 70d404e48f4e6da97bdb8055bf8edc01c62c22de..2ebfd5d46ae12441118255615d6825db2f81a0b5 100644
 --- a/package/CMakeLists.txt
@@ -515,10 +538,10 @@ index 0000000000000000000000000000000000000000..cd4734337be9e7dca5c6f1c61725cffb
 +fi
 diff --git a/package/osx-server/scripts/postinstall b/package/osx-server/scripts/postinstall
 new file mode 100755
-index 0000000000000000000000000000000000000000..1e707d54f0d5eaa089753e76499f9b8cd8ba98a9
+index 0000000000000000000000000000000000000000..a9b1fffa3e9f1c0de8921ba0f82c1e1eaff2090f
 --- /dev/null
 +++ b/package/osx-server/scripts/postinstall
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,20 @@
 +#!/bin/bash
 +set -e
 +PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -531,15 +554,20 @@ index 0000000000000000000000000000000000000000..1e707d54f0d5eaa089753e76499f9b8c
 + "$APP/Contents/MacOS/RStudioServer" --enable-service || result=$?
 + # A changed development signature may require fresh approval in Login Items.
 + if [ "$result" -ne 0 ] && [ "$result" -ne 3 ]; then exit "$result"; fi
++ if [ "$result" -eq 0 ]; then
++  "$APP/Contents/Resources/app/bin/rstudio-server" start
++ else
++  echo 'Allow RStudio Server under System Settings > Login Items to finish enabling startup.'
++ fi
 + /bin/rm "$STATE/upgrade-startup"
 +fi
-+echo 'Open /Applications/RStudioServer.app to manage the service, automatic startup and Admin Info.'
++echo 'Server Base installed. Install/open RStudioServerManager.app for service controls and administrator help.'
 diff --git a/package/osx-server/scripts/preinstall b/package/osx-server/scripts/preinstall
 new file mode 100755
-index 0000000000000000000000000000000000000000..b0773c652f1528846419977453f6b3dc9cfd8b50
+index 0000000000000000000000000000000000000000..cf68fabfece8317880f0cb1848f83930e0af6562
 --- /dev/null
 +++ b/package/osx-server/scripts/preinstall
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,55 @@
 +#!/bin/bash
 +set -e
 +PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -550,13 +578,23 @@ index 0000000000000000000000000000000000000000..b0773c652f1528846419977453f6b3dc
 + echo 'Install on the running macOS startup volume; offline account provisioning is not supported.' >&2
 + exit 1
 +fi
++# Fresh installs opt into startup; upgrades preserve an explicit disabled state.
++[ ! -L "$STATE" ] || exit 1
++if [ ! -d "$STATE" ]; then /usr/bin/install -d -o root -g wheel -m 700 "$STATE"; fi
++[ "$(/usr/bin/stat -f '%u' "$STATE")" = 0 ] || exit 1
++mode=$(/usr/bin/stat -f '%Lp' "$STATE")
++(( (8#$mode & 0022) == 0 )) || exit 1
++/bin/rm -f "$STATE/upgrade-startup"
++if [ ! -e "$APP" ] && [ ! -L "$APP" ]; then
++ /usr/bin/touch "$STATE/upgrade-startup"
++fi
 +if [ -d "$APP" ]; then
 + [ "$(/usr/bin/stat -f '%u' "$APP")" = 0 ] || {
 +    echo 'The existing Server app must be administrator-installed and root-owned.' >&2; exit 1
 + }
 + /usr/bin/codesign --verify --deep --strict "$APP"
 + if /usr/bin/pgrep -f "$APP/Contents/MacOS/RStudioServer" >/dev/null; then
-+    echo 'Quit the RStudioServer control app before upgrading so its next launch uses the new version.' >&2; exit 1
++    echo 'Quit the legacy RStudioServer control app before upgrading so its next launch uses the new version.' >&2; exit 1
 + fi
 + if /usr/bin/pgrep -f "$APP/Contents/Resources/app/bin/rsession" >/dev/null; then
 +    echo 'Quit all RStudio Server sessions before upgrading. User homes will be preserved.' >&2; exit 1
@@ -586,7 +624,7 @@ index 0000000000000000000000000000000000000000..b0773c652f1528846419977453f6b3dc
 + fi
 +fi
 diff --git a/src/cpp/server/CMakeLists.txt b/src/cpp/server/CMakeLists.txt
-index 3f6ac2f96f7ff9cfa2a690904298f1bd8151d498..40100dc5d69fb539471f64d247eea42093646084 100644
+index 3f6ac2f96f7ff9cfa2a690904298f1bd8151d498..9577986ae1bcc3e296b5e5de9209b78ae35c4914 100644
 --- a/src/cpp/server/CMakeLists.txt
 +++ b/src/cpp/server/CMakeLists.txt
 @@ -164,27 +164,27 @@ set (RSERVER_THEME_README "themes/README.md")
@@ -638,7 +676,7 @@ index 3f6ac2f96f7ff9cfa2a690904298f1bd8151d498..40100dc5d69fb539471f64d247eea420
                   ${CMAKE_CURRENT_BINARY_DIR}/${RSERVER_ADMIN_SCRIPT})
    install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/${RSERVER_ADMIN_SCRIPT}
                     DESTINATION ${RSTUDIO_INSTALL_BIN})
-+  foreach(RSERVER_MAC_HELPER rstudio-server-users rstudio-server-install uninstall-rstudio-server)
++  foreach(RSERVER_MAC_HELPER rstudio-server-install-common rstudio-server-install uninstall-rstudio-server rsession-conda)
 +     install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/extras/admin/${RSERVER_MAC_HELPER}.mac"
 +             DESTINATION ${RSTUDIO_INSTALL_BIN}
 +             RENAME "${RSERVER_MAC_HELPER}")
@@ -663,9 +701,55 @@ index 3f6ac2f96f7ff9cfa2a690904298f1bd8151d498..40100dc5d69fb539471f64d247eea420
  
  endif()
  
+diff --git a/src/cpp/server/extras/admin/rsession-conda.mac b/src/cpp/server/extras/admin/rsession-conda.mac
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d1051499ba84e25e6472be29624a3b9326a54a9
+--- /dev/null
++++ b/src/cpp/server/extras/admin/rsession-conda.mac
+@@ -0,0 +1,3 @@
++#!/bin/bash
++# Compatibility path for older managed R selections; Manager owns the implementation.
++exec /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rsession-conda "$@"
+diff --git a/src/cpp/server/extras/admin/rstudio-server-install-common.mac b/src/cpp/server/extras/admin/rstudio-server-install-common.mac
+new file mode 100644
+index 0000000000000000000000000000000000000000..b1c17cd62f344fc198174f40460bfbce1ee0fc0d
+--- /dev/null
++++ b/src/cpp/server/extras/admin/rstudio-server-install-common.mac
+@@ -0,0 +1,31 @@
++#!/bin/bash
++# Copyright (C) 2026 by Posit Software, PBC
++# Licensed under the GNU Affero General Public License, version 3.
++# Native macOS account administration; no Python or Homebrew is required.
++
++PATH=/usr/bin:/bin:/usr/sbin:/sbin
++export PATH
++umask 077
++
++fail() { printf '%s\n' "$*" >&2; return 1; }
++directoryService() { /usr/bin/dscl /Local/Default "$@"; }
++userHasProcesses() {
++ /usr/bin/pgrep -u "$1" >/dev/null || /usr/bin/pgrep -U "$1" >/dev/null
++}
++secureDirectory() {
++ local dir="$1" owner mode
++ [ -d "$dir" ] || { fail "Storage directory does not exist: $dir"; return 1; }
++ # Check the complete resolved ancestry to prevent another user swapping a
++ # privileged home/state path. Administrators prepare the storage explicitly.
++ dir=$(cd "$dir" && /bin/pwd -P) || return 1
++ while :; do
++    owner=$(/usr/bin/stat -f '%u' "$dir") || return 1
++    mode=$(/usr/bin/stat -f '%Lp' "$dir") || return 1
++    if [ "$owner" != 0 ] || (( (8#$mode & 0022) != 0 )); then
++       fail "Storage must be root-owned and not group/world-writable: $dir"
++       return 1
++    fi
++    [ "$dir" = / ] && break
++    dir=$(/usr/bin/dirname "$dir")
++ done
++}
 diff --git a/src/cpp/server/extras/admin/rstudio-server-install.mac b/src/cpp/server/extras/admin/rstudio-server-install.mac
 new file mode 100755
-index 0000000000000000000000000000000000000000..25b701c6a8db2719f0d13cc7e63a81482fc74d3f
+index 0000000000000000000000000000000000000000..44f35a543b0730ec3b4225af3a18027b52250f5b
 --- /dev/null
 +++ b/src/cpp/server/extras/admin/rstudio-server-install.mac
 @@ -0,0 +1,208 @@
@@ -679,7 +763,7 @@ index 0000000000000000000000000000000000000000..25b701c6a8db2719f0d13cc7e63a8148
 +
 +SCRIPT_DIR=$(cd "$(/usr/bin/dirname "${BASH_SOURCE[0]}")" && /bin/pwd -P)
 +# Shared directory and identity checks. Sourcing never runs an account command.
-+source "$SCRIPT_DIR/rstudio-server-users"
++source "$SCRIPT_DIR/rstudio-server-install-common"
 +PREFIX=$(cd "$SCRIPT_DIR/.." && /bin/pwd -P)
 +BUNDLE=$(cd "$PREFIX/../../.." && /bin/pwd -P)
 +CONTROL="$BUNDLE/Contents/MacOS/RStudioServer"
@@ -777,7 +861,7 @@ index 0000000000000000000000000000000000000000..25b701c6a8db2719f0d13cc7e63a8148
 + # rserver initializes/chowns its database and runtime socket directories before
 + # dropping effective privileges. No end-user home or existing configuration is
 + # recursively changed here.
-+ echo 'System setup complete. Open RStudioServer.app to enable startup and approve background activity.'
++ echo 'System setup complete. Startup is managed by the Server Base service host.'
 +}
 +
 +removeInstalledFile() {
@@ -877,293 +961,8 @@ index 0000000000000000000000000000000000000000..25b701c6a8db2719f0d13cc7e63a8148
 +}
 +
 +if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
-diff --git a/src/cpp/server/extras/admin/rstudio-server-users.mac b/src/cpp/server/extras/admin/rstudio-server-users.mac
-new file mode 100755
-index 0000000000000000000000000000000000000000..16782037f910a3dea5c4a7a6d76910e599268f66
---- /dev/null
-+++ b/src/cpp/server/extras/admin/rstudio-server-users.mac
-@@ -0,0 +1,279 @@
-+#!/bin/bash
-+# Copyright (C) 2026 by Posit Software, PBC
-+# Licensed under the GNU Affero General Public License, version 3.
-+# Native macOS account administration; no Python or Homebrew is required.
-+
-+PATH=/usr/bin:/bin:/usr/sbin:/sbin
-+export PATH
-+umask 077
-+
-+USER_STATE=/var/db/rstudio-server/accounts
-+LOCK_DIR=
-+CREATING_USER=
-+CREATING_HOME=
-+
-+fail() { printf '%s\n' "$*" >&2; return 1; }
-+directoryService() { /usr/bin/dscl /Local/Default "$@"; }
-+userHasProcesses() {
-+ /usr/bin/pgrep -u "$1" >/dev/null || /usr/bin/pgrep -U "$1" >/dev/null
-+}
-+userAttribute() {
-+ /usr/bin/dscl -plist /Local/Default -read "/Users/$1" "$2" |
-+    /usr/bin/plutil -extract "dsAttrTypeStandard:$2.0" raw -o - -
-+}
-+
-+userHelp() {
-+ cat <<'HELP'
-+Usage:
-+  sudo rstudio-server create-user NAME --home /absolute/new/home [--hidden|--visible]
-+  sudo rstudio-server delete-user NAME
-+  sudo rstudio-server set-user-visibility NAME hidden|visible
-+
-+Create the storage parent once, for example:
-+  sudo /bin/mkdir -m 755 /Users/RStudioHomes
-+
-+The home must be NEW. Its parent must already exist, and the storage path must
-+be root-owned and not writable by other users. External volumes must be mounted
-+with ownership enabled; mount them before creating accounts or starting sessions.
-+Creation prompts securely for a password in Terminal. The account is a standard
-+local account with a non-login shell (/usr/bin/false), a unique UID and a private
-+0700 home. Accounts are visible unless --hidden is specified.
-+
-+Only accounts created by this tool can be deleted or have visibility changed by
-+this tool. Quit all of the user's sessions before deletion; running processes
-+prevent deletion. Deletion preserves the home, makes its top directory root-owned
-+and private, and does not remove RStudio's database/authentication history.
-+
-+IsHidden only controls login-window presentation. A non-login shell does not
-+guarantee that all macOS graphical or remote login mechanisms are disabled.
-+HELP
-+}
-+
-+validateUserName() {
-+ [[ "$1" =~ ^[a-z][a-z0-9_]{0,30}$ ]] ||
-+    fail "Use a lowercase account name beginning with a letter (maximum 31 characters)."
-+}
-+
-+secureDirectory() {
-+ local dir="$1" owner mode
-+ [ -d "$dir" ] || { fail "Storage directory does not exist: $dir"; return 1; }
-+ # Check the complete resolved ancestry to prevent another user swapping a
-+ # privileged home/state path. Administrators prepare the storage explicitly.
-+ dir=$(cd "$dir" && /bin/pwd -P) || return 1
-+ while :; do
-+    owner=$(/usr/bin/stat -f '%u' "$dir") || return 1
-+    mode=$(/usr/bin/stat -f '%Lp' "$dir") || return 1
-+    if [ "$owner" != 0 ] || (( (8#$mode & 0022) != 0 )); then
-+       fail "Storage must be root-owned and not group/world-writable: $dir"
-+       return 1
-+    fi
-+    [ "$dir" = / ] && break
-+    dir=$(/usr/bin/dirname "$dir")
-+ done
-+}
-+
-+validateHome() {
-+ local requested="$1" parent leaf volume
-+ case "$requested" in
-+    /*) ;;
-+    *) fail "--home must be an absolute path."; return 1 ;;
-+ esac
-+ case "$requested" in
-+    *$'\n'*|*$'\r'*|*$'\t'*|*/|*/.|*/..)
-+       fail "Use a new home path without control characters, trailing slash, . or ..."; return 1 ;;
-+ esac
-+ if [ -e "$requested" ] || [ -L "$requested" ]; then
-+    fail "Home already exists; existing directories are never adopted or changed: $requested"
-+    return 1
-+ fi
-+ case "$requested" in
-+    /Volumes/*)
-+       volume=${requested#/Volumes/}; volume=${volume%%/*}
-+       if [ ! -d "/Volumes/$volume" ] ||
-+          [ "$(/usr/bin/stat -f '%d' "/Volumes/$volume")" = "$(/usr/bin/stat -f '%d' /Volumes)" ]; then
-+          fail "Mount the external volume first: /Volumes/$volume"; return 1
-+       fi ;;
-+ esac
-+ parent=$(/usr/bin/dirname "$requested")
-+ secureDirectory "$parent" || return 1
-+ parent=$(cd "$parent" && /bin/pwd -P) || return 1
-+ leaf=$(/usr/bin/basename "$requested")
-+ ACCOUNT_HOME="${parent%/}/$leaf"
-+}
-+
-+prepareState() {
-+ local parent=/var/db/rstudio-server
-+ if [ ! -d "$parent" ]; then
-+    secureDirectory /var/db || return 1
-+    /bin/mkdir -m 755 "$parent" || return 1
-+ fi
-+ secureDirectory "$parent" || return 1
-+ [ ! -L "$USER_STATE" ] || { fail "Refusing a symlink for account state."; return 1; }
-+ if [ ! -d "$USER_STATE" ]; then
-+    /bin/mkdir -m 700 "$USER_STATE" || return 1
-+ fi
-+ secureDirectory "$USER_STATE" || return 1
-+ /bin/mkdir -m 700 "$USER_STATE/.lock" 2>/dev/null || {
-+    fail "Another account command is running. After an interrupted run, inspect $USER_STATE/.lock before removing the empty lock directory."
-+    return 1
-+ }
-+ LOCK_DIR="$USER_STATE/.lock"
-+}
-+
-+allocateUid() {
-+ local records maximum previous=500
-+ records=$(directoryService -list /Users UniqueID) || return 1
-+ maximum=$(printf '%s\n' "$records" | /usr/bin/awk 'BEGIN { max=500 } $NF > max && $NF < 2147483647 { max=$NF } END { print max }')
-+ if [ -e "$USER_STATE/last-uid" ]; then
-+    IFS= read -r previous < "$USER_STATE/last-uid"
-+    [[ "$previous" =~ ^[0-9]+$ ]] || { fail "Invalid account UID allocation state."; return 1; }
-+ fi
-+ [ "$previous" -le "$maximum" ] || maximum=$previous
-+ ACCOUNT_UID=$((maximum + 1))
-+ while /usr/bin/id -nu "$ACCOUNT_UID" >/dev/null 2>&1; do
-+    ACCOUNT_UID=$((ACCOUNT_UID + 1))
-+ done
-+ [ "$ACCOUNT_UID" -lt 2147483647 ] || { fail "No usable local UID remains."; return 1; }
-+ # Never automatically reuse this tool's retired UIDs, including failed creates.
-+ printf '%s\n' "$ACCOUNT_UID" > "$USER_STATE/last-uid"
-+}
-+
-+createUser() {
-+ local name="$1" home= visibility=0 option record uuid
-+ shift
-+ validateUserName "$name" || return 1
-+ while [ "$#" -gt 0 ]; do
-+    option="$1"; shift
-+    case "$option" in
-+       --home)
-+          [ "$#" -gt 0 ] && [ -z "$home" ] || { fail "Specify --home exactly once."; return 1; }
-+          home="$1"; shift ;;
-+       --hidden) visibility=1 ;;
-+       --visible) visibility=0 ;;
-+       *) fail "Unknown create-user option: $option"; return 1 ;;
-+    esac
-+ done
-+ [ -n "$home" ] || { fail "Specify the new account's home using --home PATH."; return 1; }
-+ validateHome "$home" || return 1
-+ record="/Users/$name"
-+ if /usr/bin/id "$name" >/dev/null 2>&1 || directoryService -read "$record" >/dev/null 2>&1; then
-+    fail "Account already exists; it will not be modified: $name"; return 1
-+ fi
-+ [ -t 0 ] || { fail "Run create-user in Terminal so macOS can securely prompt for the password."; return 1; }
-+ prepareState || return 1
-+ [ ! -e "$USER_STATE/$name" ] || { fail "Managed account state already exists: $name"; return 1; }
-+ allocateUid || return 1
-+ /bin/mkdir -m 700 "$ACCOUNT_HOME" || return 1
-+ CREATING_HOME="$ACCOUNT_HOME"
-+ # POSIX mode alone does not remove inherited macOS ACL grants.
-+ /bin/chmod -N "$ACCOUNT_HOME" && /bin/chmod 700 "$ACCOUNT_HOME" || return 1
-+ directoryService -create "$record" || return 1
-+ CREATING_USER="$name"
-+ directoryService -create "$record" UniqueID "$ACCOUNT_UID" &&
-+ directoryService -create "$record" PrimaryGroupID 20 &&
-+ directoryService -create "$record" NFSHomeDirectory "$ACCOUNT_HOME" &&
-+ directoryService -create "$record" UserShell /usr/bin/false &&
-+ directoryService -create "$record" RealName "RStudio Server ($name)" &&
-+ directoryService -create "$record" IsHidden "$visibility" || return 1
-+ # Open Directory creates GeneratedUID; do not overwrite that protected identity.
-+ uuid=$(userAttribute "$name" GeneratedUID) || return 1
-+ /usr/sbin/chown "$ACCOUNT_UID:20" "$ACCOUNT_HOME" || return 1
-+ [ "$(/usr/bin/stat -f '%u' "$ACCOUNT_HOME")" = "$ACCOUNT_UID" ] || {
-+    fail "This storage does not enforce file ownership. Enable ownership or choose another volume."; return 1
-+ }
-+ (cd / && /usr/bin/sudo -n -H -u "$name" /bin/sh -c 'cd "$HOME" && test -w .') || {
-+    fail "The account cannot access its home; check volume and ancestor permissions."; return 1
-+ }
-+ printf 'Set the RStudio login password for %s (input is hidden).\n' "$name"
-+ directoryService -passwd "$record" < /dev/tty || return 1
-+ printf '%s\n' "$ACCOUNT_UID" "$uuid" "$ACCOUNT_HOME" > "$USER_STATE/$name" || return 1
-+ CREATING_USER=; CREATING_HOME=
-+ printf 'Created %s (UID %s, hidden=%s).\nHome: %s\nSign in at the Server URL with this account and password.\n' \
-+    "$name" "$ACCOUNT_UID" "$visibility" "$ACCOUNT_HOME"
-+}
-+
-+loadManagedUser() {
-+ local name="$1" current_uid current_uuid
-+ validateUserName "$name" || return 1
-+ prepareState || return 1
-+ [ -f "$USER_STATE/$name" ] && [ ! -L "$USER_STATE/$name" ] || {
-+    fail "This account was not created by this tool; it will not be modified: $name"; return 1
-+ }
-+ { IFS= read -r ACCOUNT_UID; IFS= read -r ACCOUNT_UUID; IFS= read -r ACCOUNT_HOME; } < "$USER_STATE/$name" || return 1
-+ [[ "$ACCOUNT_UID" =~ ^[0-9]+$ ]] && [ "$ACCOUNT_UID" -ge 501 ] || return 1
-+ current_uid=$(userAttribute "$name" UniqueID) || return 1
-+ current_uuid=$(userAttribute "$name" GeneratedUID) || return 1
-+ [ "$current_uid" = "$ACCOUNT_UID" ] && [ "$current_uuid" = "$ACCOUNT_UUID" ] || {
-+    fail "Account identity changed; refusing to modify it: $name"; return 1
-+ }
-+}
-+
-+deleteUser() {
-+ local name="$1" current_home
-+ loadManagedUser "$name" || return 1
-+ if userHasProcesses "$ACCOUNT_UID"; then
-+    fail "The account still has running processes. Quit its RStudio sessions before deletion."; return 1
-+ fi
-+ current_home=$(userAttribute "$name" NFSHomeDirectory) || return 1
-+ [ "$current_home" = "$ACCOUNT_HOME" ] && [ -d "$ACCOUNT_HOME" ] && [ ! -L "$ACCOUNT_HOME" ] &&
-+    [ "$(/usr/bin/stat -f '%u' "$ACCOUNT_HOME")" = "$ACCOUNT_UID" ] || {
-+    fail "The home has changed or its volume is unavailable; inspect it before deletion."; return 1
-+ }
-+ secureDirectory "$(/usr/bin/dirname "$ACCOUNT_HOME")" || return 1
-+ /usr/sbin/chown 0:0 "$ACCOUNT_HOME" && /bin/chmod -N "$ACCOUNT_HOME" && /bin/chmod 700 "$ACCOUNT_HOME" || return 1
-+ # Release macOS's home-directory registration before removing the account.
-+ if ! directoryService -create "/Users/$name" NFSHomeDirectory /var/empty ||
-+    ! directoryService -delete "/Users/$name"; then
-+    directoryService -create "/Users/$name" NFSHomeDirectory "$ACCOUNT_HOME"
-+    /usr/sbin/chown "$ACCOUNT_UID:20" "$ACCOUNT_HOME"
-+    fail "Account removal failed; its home was preserved."; return 1
-+ fi
-+ /bin/rm -f "$USER_STATE/$name" || return 1
-+ printf 'Deleted account %s. Home preserved, root-owned and private: %s\n' "$name" "$ACCOUNT_HOME"
-+}
-+
-+setVisibility() {
-+ local name="$1" hidden
-+ case "$2" in
-+    hidden) hidden=1 ;;
-+    visible) hidden=0 ;;
-+    *) fail "Choose hidden or visible."; return 1 ;;
-+ esac
-+ loadManagedUser "$name" || return 1
-+ directoryService -create "/Users/$name" IsHidden "$hidden"
-+}
-+
-+cleanup() {
-+ local status=$?
-+ if [ -n "$CREATING_USER" ]; then
-+    directoryService -create "/Users/$CREATING_USER" NFSHomeDirectory /var/empty >/dev/null 2>&1
-+    directoryService -delete "/Users/$CREATING_USER" || printf 'Inspect incomplete account: %s\n' "$CREATING_USER" >&2
-+ fi
-+ if [ -n "$CREATING_HOME" ]; then
-+    /usr/sbin/chown 0:0 "$CREATING_HOME"
-+    /bin/rmdir "$CREATING_HOME" || printf 'Home was preserved for inspection: %s\n' "$CREATING_HOME" >&2
-+ fi
-+ [ -z "$LOCK_DIR" ] || /bin/rmdir "$LOCK_DIR"
-+ return "$status"
-+}
-+
-+main() {
-+ local action="${1:-help}"
-+ [ "$#" -eq 0 ] || shift
-+ case "$action" in help|--help|-h) userHelp; return ;; esac
-+ [ "$EUID" -eq 0 ] || { fail "Run this account command with sudo in your Terminal."; return 1; }
-+ [ "$(/usr/bin/uname -s)" = Darwin ] || { fail "This tool requires macOS."; return 1; }
-+ trap cleanup EXIT
-+ trap 'exit 130' INT
-+ trap 'exit 143' TERM HUP
-+ case "$action" in
-+    create-user) [ "$#" -ge 1 ] && createUser "$@" ;;
-+    delete-user) [ "$#" -eq 1 ] && deleteUser "$1" ;;
-+    set-user-visibility) [ "$#" -eq 2 ] && setVisibility "$@" ;;
-+    *) userHelp; return 2 ;;
-+ esac
-+}
-+
-+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-+ main "$@"
-+fi
 diff --git a/src/cpp/server/extras/admin/rstudio-server.mac.in b/src/cpp/server/extras/admin/rstudio-server.mac.in
-index 6438d255dedf590d15b1551d4ca8adb2d083bab1..d1539d1d5f22e71b3cad5f2f65e8fac5bbd1bd0d 100644
+index 6438d255dedf590d15b1551d4ca8adb2d083bab1..4378dadae236db5044f8486dfd7e5e1a4f78491e 100644
 --- a/src/cpp/server/extras/admin/rstudio-server.mac.in
 +++ b/src/cpp/server/extras/admin/rstudio-server.mac.in
 @@ -1,19 +1,139 @@
@@ -1286,7 +1085,7 @@ index 6438d255dedf590d15b1551d4ca8adb2d083bab1..d1539d1d5f22e71b3cad5f2f65e8fac5
 +)
 +
 +manageUsers() {
-+ "$SERVER_PREFIX/bin/rstudio-server-users" "$@"
++ "/Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-users" "$@"
 +}
 +
  testConfig() {
@@ -1472,17 +1271,17 @@ index 2e8ff3a8ffcfd40f545b0abbb186a1cf06fc89c3..518e664ee01a8aa2dc2101bcf16c9fd1
  </plist>
 diff --git a/src/cpp/server/extras/macos/CMakeLists.txt b/src/cpp/server/extras/macos/CMakeLists.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..327f19c964f4765cfa6d479c2f0a446606239bea
+index 0000000000000000000000000000000000000000..a4230d53ecddcaf27f904fe8d54bfce21ec873f8
 --- /dev/null
 +++ b/src/cpp/server/extras/macos/CMakeLists.txt
 @@ -0,0 +1,19 @@
 +cmake_minimum_required(VERSION 3.25)
 +
-+project(RStudioServerControl LANGUAGES OBJC)
++project(RStudioServerService LANGUAGES OBJC)
 +find_library(RSERVER_COCOA_FRAMEWORK Cocoa REQUIRED)
 +find_library(RSERVER_SERVICE_MANAGEMENT_FRAMEWORK ServiceManagement REQUIRED)
 +
-+add_executable(rstudio-server-app MACOSX_BUNDLE ServerApp.m ServerAdmin.m)
++add_executable(rstudio-server-app MACOSX_BUNDLE ServerService.m)
 +set_target_properties(rstudio-server-app PROPERTIES
 +   OUTPUT_NAME RStudioServer
 +   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in")
@@ -1497,10 +1296,10 @@ index 0000000000000000000000000000000000000000..327f19c964f4765cfa6d479c2f0a4466
 +install(TARGETS rstudio-server-app BUNDLE DESTINATION .)
 diff --git a/src/cpp/server/extras/macos/Info.plist.in b/src/cpp/server/extras/macos/Info.plist.in
 new file mode 100644
-index 0000000000000000000000000000000000000000..e8af0815eb16643617fe913f23cfd328e2104163
+index 0000000000000000000000000000000000000000..89cf76a7abe02e6b7cd58858d655d5c62e4b8da5
 --- /dev/null
 +++ b/src/cpp/server/extras/macos/Info.plist.in
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,26 @@
 +<?xml version="1.0" encoding="UTF-8"?>
 +<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 +<plist version="1.0">
@@ -1521,233 +1320,25 @@ index 0000000000000000000000000000000000000000..e8af0815eb16643617fe913f23cfd328
 +    <string>@CPACK_PACKAGE_VERSION_MAJOR@.@CPACK_PACKAGE_VERSION_MINOR@.@CPACK_PACKAGE_VERSION_PATCH@</string>
 +    <key>LSMinimumSystemVersion</key>
 +    <string>13.0</string>
++    <key>LSUIElement</key>
++    <true/>
 +    <key>NSHighResolutionCapable</key>
 +    <true/>
 +</dict>
 +</plist>
-diff --git a/src/cpp/server/extras/macos/ServerAdmin.h b/src/cpp/server/extras/macos/ServerAdmin.h
+diff --git a/src/cpp/server/extras/macos/ServerService.m b/src/cpp/server/extras/macos/ServerService.m
 new file mode 100644
-index 0000000000000000000000000000000000000000..446a582b15a195c26229a3d2021d033a300430d4
+index 0000000000000000000000000000000000000000..8e05eb66f977d34757f7fade960b3adb7a2d8c8e
 --- /dev/null
-+++ b/src/cpp/server/extras/macos/ServerAdmin.h
-@@ -0,0 +1,8 @@
++++ b/src/cpp/server/extras/macos/ServerService.m
+@@ -0,0 +1,119 @@
 +/* Copyright (C) 2026 by Posit Software, PBC
 + * Licensed under the GNU Affero General Public License, version 3. */
-+#import <Cocoa/Cocoa.h>
-+
-+NSString *RStudioValidateNetwork(NSString *address, NSString *port);
-+
-+@interface ServerAccountsController : NSWindowController <NSTextFieldDelegate>
-+@end
-diff --git a/src/cpp/server/extras/macos/ServerAdmin.m b/src/cpp/server/extras/macos/ServerAdmin.m
-new file mode 100644
-index 0000000000000000000000000000000000000000..3302a0029bf1f37b17a5e9de5fd1e4c7fafad2e9
---- /dev/null
-+++ b/src/cpp/server/extras/macos/ServerAdmin.m
-@@ -0,0 +1,184 @@
-+/* Copyright (C) 2026 by Posit Software, PBC
-+ * Licensed under the GNU Affero General Public License, version 3. */
-+#import "ServerAdmin.h"
-+#include <arpa/inet.h>
-+
-+NSString *RStudioValidateNetwork(NSString *address, NSString *port)
-+{
-+   struct in_addr v4;
-+   struct in6_addr v6;
-+   if (!address.length || (inet_pton(AF_INET, address.UTF8String, &v4) != 1 &&
-+       inet_pton(AF_INET6, address.UTF8String, &v6) != 1))
-+      return @"Enter a numeric IPv4 or IPv6 address, such as 127.0.0.1, 0.0.0.0 or ::1.";
-+   NSCharacterSet *nonDigits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
-+   if (port.length == 0 || port.length > 5 || [port rangeOfCharacterFromSet:nonDigits].location != NSNotFound ||
-+       port.integerValue < 1 || port.integerValue > 65535)
-+      return @"Enter a port between 1 and 65535.";
-+   return nil;
-+}
-+
-+
-+static NSString *adminPath(void)
-+{
-+   return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Resources/app/bin/rstudio-server"];
-+}
-+
-+static NSString *shellQuote(NSString *value)
-+{
-+   return [NSString stringWithFormat:@"'%@'", [value stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
-+}
-+
-+static NSTextField *label(NSView *view, NSString *text, NSRect frame)
-+{
-+   NSTextField *field = [NSTextField wrappingLabelWithString:text];
-+   field.frame = frame;
-+   [view addSubview:field];
-+   return field;
-+}
-+
-+static NSButton *button(NSView *view, NSString *text, NSRect frame, id target, SEL action)
-+{
-+   NSButton *control = [NSButton buttonWithTitle:text target:target action:action];
-+   control.frame = frame;
-+   [view addSubview:control];
-+   return control;
-+}
-+
-+static NSWindow *adminWindow(NSString *title, CGFloat height)
-+{
-+   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 740, height)
-+      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-+      backing:NSBackingStoreBuffered defer:NO];
-+   window.title = title;
-+   [window center];
-+   return window;
-+}
-+
-+static void showAdminError(NSString *message)
-+{
-+   NSAlert *alert = [NSAlert new];
-+   alert.messageText = @"RStudio Server could not complete the request";
-+   alert.informativeText = message;
-+   [alert runModal];
-+}
-+
-+@interface ServerAccountsController ()
-+@property(strong) NSTextField *username;
-+@property(strong) NSTextField *home;
-+@property(strong) NSButton *hidden;
-+@property(strong) NSPopUpButton *operation;
-+@property(strong) NSTextView *commands;
-+- (void)openConfiguration:(id)sender;
-+@end
-+
-+@implementation ServerAccountsController
-+- (instancetype)init
-+{
-+   self = [super initWithWindow:adminWindow(@"RStudio Server Admin Info", 660)];
-+   if (!self) return nil;
-+   NSView *view = self.window.contentView;
-+   button(view, @"Open /etc/rstudio in Finder", NSMakeRect(24, 608, 692, 30), self, @selector(openConfiguration:));
-+   label(view, @"Create a standard macOS account for RStudio with a private home. Hiding it from the login screen is optional. Run the generated commands in your own Terminal; macOS prompts for passwords there.", NSMakeRect(24, 545, 692, 55));
-+   label(view, @"Account name", NSMakeRect(24, 508, 125, 22));
-+   self.username = [[NSTextField alloc] initWithFrame:NSMakeRect(155, 505, 285, 26)];
-+   self.username.stringValue = @"rstudio_alice";
-+   self.username.delegate = self;
-+   [view addSubview:self.username];
-+   self.hidden = [NSButton checkboxWithTitle:@"Hide from login screen" target:self action:@selector(updateCommands:)];
-+   self.hidden.frame = NSMakeRect(460, 505, 255, 26);
-+   self.hidden.state = NSControlStateValueOn;
-+   [view addSubview:self.hidden];
-+   label(view, @"Home directory", NSMakeRect(24, 468, 125, 22));
-+   self.home = [[NSTextField alloc] initWithFrame:NSMakeRect(155, 465, 555, 26)];
-+   self.home.stringValue = @"/Users/RStudioHomes/rstudio_alice";
-+   self.home.delegate = self;
-+   [view addSubview:self.home];
-+   self.operation = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 420, 295, 30) pullsDown:NO];
-+   [self.operation addItemsWithTitles:@[@"Create User", @"Change Visibility", @"Delete User", @"Uninstall Server"]];
-+   self.operation.target = self;
-+   self.operation.action = @selector(updateCommands:);
-+   [view addSubview:self.operation];
-+   label(view, @"Use a new home under an existing root-owned storage folder. For external storage, mount an ownership-enabled volume first. Accounts use /usr/bin/false and a 0700 home; login-screen hiding alone does not disable every macOS login mechanism.", NSMakeRect(24, 340, 692, 68));
-+   NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 72, 692, 255)];
-+   scroll.hasVerticalScroller = YES;
-+   scroll.hasHorizontalScroller = YES;
-+   scroll.borderType = NSBezelBorder;
-+   self.commands = [[NSTextView alloc] initWithFrame:scroll.bounds];
-+   self.commands.editable = NO;
-+   self.commands.richText = NO;
-+   self.commands.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
-+   self.commands.autoresizingMask = NSViewWidthSizable;
-+   scroll.documentView = self.commands;
-+   [view addSubview:scroll];
-+   button(view, @"Copy Commands", NSMakeRect(490, 23, 225, 32), self, @selector(copyCommands:));
-+   label(view, @"Deletion preserves the home and refuses users with running processes.", NSMakeRect(24, 20, 450, 36));
-+   [self updateCommands:nil];
-+   return self;
-+}
-+
-+- (void)openConfiguration:(id)sender
-+{
-+   if (![NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/etc/rstudio" isDirectory:YES]])
-+      showAdminError(@"The /etc/rstudio folder is not available. Complete the Server installation first.");
-+}
-+
-+- (void)controlTextDidChange:(NSNotification *)notification { [self updateCommands:nil]; }
-+
-+- (void)updateCommands:(id)sender
-+{
-+   NSString *name = self.username.stringValue;
-+   NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:@"^[a-z][a-z0-9_]{0,30}$" options:0 error:nil];
-+   NSString *home = self.home.stringValue;
-+   NSInteger operation = self.operation.indexOfSelectedItem;
-+   self.username.enabled = operation != 3;
-+   self.home.enabled = operation == 0;
-+   self.hidden.enabled = operation == 0 || operation == 1;
-+   if (operation == 3)
-+   {
-+      self.commands.string = [NSString stringWithFormat:
-+         @"# Quit all Server sessions first. Removes the app and installer-owned\n"
-+          "# system setup. User accounts/homes and modified config are preserved.\n"
-+          "sudo %@\n",
-+          shellQuote([NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Resources/app/bin/uninstall-rstudio-server"])];
-+      return;
-+   }
-+   if ([name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
-+       [pattern numberOfMatchesInString:name options:0 range:NSMakeRange(0, name.length)] != 1 || (operation == 0 && (
-+       !home.isAbsolutePath || [home rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
-+       [home hasSuffix:@"/"] || [@[@".", @".."] containsObject:home.lastPathComponent])))
-+   {
-+      self.commands.string = @"Enter a lowercase account name beginning with a letter (maximum 31 characters) and an absolute path for a new home directory.";
-+      return;
-+   }
-+   NSString *admin = shellQuote(adminPath());
-+   NSString *user = shellQuote(name);
-+   NSString *parent = shellQuote(home.stringByDeletingLastPathComponent);
-+   NSString *visibility = self.hidden.state == NSControlStateValueOn ? @"--hidden" : @"--visible";
-+   if (operation == 1)
-+   {
-+      self.commands.string = [NSString stringWithFormat:@"sudo %@ set-user-visibility %@ %@\n",
-+         admin, user, self.hidden.state == NSControlStateValueOn ? @"hidden" : @"visible"];
-+      return;
-+   }
-+   if (operation == 2)
-+   {
-+      self.commands.string = [NSString stringWithFormat:
-+         @"# Quit this user's RStudio session before deleting its account.\n"
-+          "# The home is preserved and made root-owned/private.\n"
-+          "sudo %@ delete-user %@\n", admin, user];
-+      return;
-+   }
-+   self.commands.string = [NSString stringWithFormat:
-+      @"# Prepare the storage parent once, if it does not exist.\n"
-+       "# Mount external volumes first; do not create a missing mount point.\n"
-+       "if [ ! -e %@ ]; then sudo /bin/mkdir -m 755 %@; fi\n\n"
-+       "# Create the user; Terminal prompts securely for its password.\n"
-+       "sudo %@ create-user %@ --home %@ %@\n", parent, parent, admin, user, shellQuote(home), visibility];
-+}
-+
-+- (void)copyCommands:(id)sender
-+{
-+   [NSPasteboard.generalPasteboard clearContents];
-+   [NSPasteboard.generalPasteboard setString:self.commands.string forType:NSPasteboardTypeString];
-+}
-+@end
-diff --git a/src/cpp/server/extras/macos/ServerApp.m b/src/cpp/server/extras/macos/ServerApp.m
-new file mode 100644
-index 0000000000000000000000000000000000000000..ef9a393d1757e58aeb559c36ae9ab9c81914f004
---- /dev/null
-+++ b/src/cpp/server/extras/macos/ServerApp.m
-@@ -0,0 +1,300 @@
-+/*
-+ * Copyright (C) 2026 by Posit Software, PBC
-+ * Licensed under the GNU Affero General Public License, version 3.
-+ */
-+
 +#import <Cocoa/Cocoa.h>
 +#import <ServiceManagement/ServiceManagement.h>
-+#import "ServerAdmin.h"
-+#include <libproc.h>
-+#include <stdlib.h>
++#include <arpa/inet.h>
 +#include <stdio.h>
 +#include <string.h>
-+
 +static SMAppService *serverService(void)
 +{
 +   return [SMAppService daemonServiceWithPlistName:@"com.rstudio.launchd.rserver.plist"];
@@ -1788,198 +1379,21 @@ index 0000000000000000000000000000000000000000..ef9a393d1757e58aeb559c36ae9ab9c8
 +   return [service unregisterAndReturnError:error];
 +}
 +
-+static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOOL positive)
++NSString *RStudioValidateNetwork(NSString *address, NSString *port)
 +{
-+   NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
-+      initWithString:[prefix stringByAppendingString:state]
-+      attributes:@{NSForegroundColorAttributeName:NSColor.labelColor,
-+                   NSFontAttributeName:label.font}];
-+   [text addAttribute:NSForegroundColorAttributeName
-+      value:positive ? NSColor.systemGreenColor : NSColor.systemRedColor
-+      range:NSMakeRange(prefix.length, state.length)];
-+   label.attributedStringValue = text;
++   struct in_addr v4;
++   struct in6_addr v6;
++   if (!address.length || (inet_pton(AF_INET, address.UTF8String, &v4) != 1 &&
++       inet_pton(AF_INET6, address.UTF8String, &v6) != 1))
++      return @"Enter a numeric IPv4 or IPv6 address, such as 127.0.0.1, 0.0.0.0 or ::1.";
++   NSCharacterSet *nonDigits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet;
++   if (port.length == 0 || port.length > 5 || [port rangeOfCharacterFromSet:nonDigits].location != NSNotFound ||
++       port.integerValue < 1 || port.integerValue > 65535)
++      return @"Enter a port between 1 and 65535.";
++   return nil;
 +}
 +
-+@interface ServerAppDelegate : NSObject <NSApplicationDelegate>
-+@property(strong) NSWindow *window;
-+@property(strong) NSTextField *serverStatusLabel;
-+@property(strong) NSTextField *startupStatusLabel;
-+@property(strong) NSButton *serverButton;
-+@property(strong) NSButton *startupButton;
-+@property(strong) ServerAccountsController *accountsController;
-+@end
 +
-+@implementation ServerAppDelegate
-+
-+- (void)refreshStatus
-+{
-+   NSString *server = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Resources/app/bin/rserver"];
-+   int size = proc_listallpids(NULL, 0);
-+   BOOL running = NO;
-+   if (size > 0)
-+   {
-+      size_t capacity = (size_t)size + 64;
-+      pid_t *pids = calloc(capacity, sizeof(pid_t));
-+      if (pids)
-+      {
-+         int count = proc_listallpids(pids, (int)(capacity * sizeof(pid_t)));
-+         for (int i = 0; i < count && (size_t)i < capacity; ++i)
-+         {
-+            char path[PROC_PIDPATHINFO_MAXSIZE];
-+            if (proc_pidpath(pids[i], path, sizeof(path)) > 0 &&
-+                [server isEqualToString:[NSString stringWithUTF8String:path]])
-+            { running = YES; break; }
-+         }
-+         free(pids);
-+      }
-+   }
-+   setStatus(self.serverStatusLabel, @"RStudio Server Status: ", running ? @"Running" : @"Dead", running);
-+   self.serverButton.title = running ? @"Stop Server" : @"Start Server";
-+   BOOL enabled = serverService().status == SMAppServiceStatusEnabled;
-+   setStatus(self.startupStatusLabel, @"RStudio Server Auto Startup: ", enabled ? @"Enabled" : @"Disabled", enabled);
-+   self.startupButton.title = enabled ? @"Disable Auto Startup" : @"Enable Auto Startup";
-+}
-+
-+- (void)toggleServer:(id)sender
-+{
-+   [self refreshStatus];
-+   BOOL running = [self.serverStatusLabel.stringValue hasSuffix:@"Running"];
-+   NSString *tool = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Resources/app/bin/rstudio-server"];
-+   NSString *quoted = [NSString stringWithFormat:@"'%@'", [tool stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
-+   NSString *command = [NSString stringWithFormat:@"%@ %@", quoted, running ? @"stop" : @"start"];
-+   command = [command stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
-+   command = [command stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
-+   NSAppleScript *script = [[NSAppleScript alloc] initWithSource:[NSString stringWithFormat:
-+      @"do shell script \"%@\" with administrator privileges", command]];
-+   NSDictionary *error = nil;
-+   if (![script executeAndReturnError:&error] && [error[NSAppleScriptErrorNumber] integerValue] != -128)
-+      [self showError:[NSError errorWithDomain:@"org.rstudio.RStudioServer" code:3
-+         userInfo:@{NSLocalizedDescriptionKey:error[NSAppleScriptErrorMessage] ?: @"Administrator authorization failed."}]];
-+   [self refreshStatus];
-+}
-+
-+- (void)toggleStartup:(id)sender
-+{
-+   if (serverService().status == SMAppServiceStatusEnabled)
-+      [self disableStartup:sender];
-+   else
-+      [self enableStartup:sender];
-+}
-+
-+- (void)showError:(NSError *)error
-+{
-+   NSAlert *alert = [NSAlert new];
-+   alert.messageText = @"RStudio Server could not complete the request";
-+   alert.informativeText = error.localizedDescription ?: @"Check the application installation and try again.";
-+   [alert runModal];
-+}
-+
-+- (void)enableStartup:(id)sender
-+{
-+   NSError *error = nil;
-+   BOOL enabled = enableService(&error);
-+   [self refreshStatus];
-+   if (serverService().status == SMAppServiceStatusRequiresApproval)
-+   {
-+      NSAlert *alert = [NSAlert new];
-+      alert.messageText = @"Allow RStudio Server to start in the background";
-+      alert.informativeText = @"Open System Settings > Login Items and allow RStudio Server under background items. macOS requires administrator approval before the Server can start, including at boot.";
-+      [alert addButtonWithTitle:@"Open System Settings"];
-+      [alert addButtonWithTitle:@"Later"];
-+      if ([alert runModal] == NSAlertFirstButtonReturn)
-+         [SMAppService openSystemSettingsLoginItems];
-+   }
-+   else if (!enabled)
-+      [self showError:error];
-+}
-+
-+- (void)disableStartup:(id)sender
-+{
-+   NSError *error = nil;
-+   if (!disableService(&error))
-+      [self showError:error];
-+   [self refreshStatus];
-+}
-+
-+- (void)showAccounts:(id)sender
-+{
-+   if (!self.accountsController) self.accountsController = [ServerAccountsController new];
-+   [self.accountsController showWindow:nil];
-+}
-+
-+- (void)applicationDidBecomeActive:(NSNotification *)notification
-+{
-+   [self refreshStatus];
-+}
-+
-+- (void)applicationDidFinishLaunching:(NSNotification *)notification
-+{
-+   self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 220)
-+      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-+      backing:NSBackingStoreBuffered defer:NO];
-+   self.window.title = @"RStudio Server";
-+   self.serverStatusLabel = [NSTextField labelWithString:@""];
-+   self.serverStatusLabel.frame = NSMakeRect(24, 160, 350, 28);
-+   self.serverStatusLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-+   [self.window.contentView addSubview:self.serverStatusLabel];
-+   self.serverButton = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleServer:)];
-+   self.serverButton.frame = NSMakeRect(385, 156, 150, 34);
-+   [self.window.contentView addSubview:self.serverButton];
-+   self.startupStatusLabel = [NSTextField labelWithString:@""];
-+   self.startupStatusLabel.frame = NSMakeRect(24, 105, 350, 28);
-+   self.startupStatusLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-+   [self.window.contentView addSubview:self.startupStatusLabel];
-+   self.startupButton = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleStartup:)];
-+   self.startupButton.frame = NSMakeRect(385, 101, 150, 34);
-+   [self.window.contentView addSubview:self.startupButton];
-+   NSButton *admin = [NSButton buttonWithTitle:@"Admin Info…" target:self action:@selector(showAccounts:)];
-+   admin.frame = NSMakeRect(24, 35, 510, 36);
-+   [self.window.contentView addSubview:admin];
-+   [self refreshStatus];
-+   [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(refreshStatus) userInfo:nil repeats:YES];
-+   [self.window center];
-+   [self.window makeKeyAndOrderFront:nil];
-+   [NSApp activateIgnoringOtherApps:YES];
-+
-+}
-+
-+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender
-+{
-+   return YES;
-+}
-+@end
-+
-+static void installMenus(ServerAppDelegate *delegate)
-+{
-+   NSMenu *menuBar = [NSMenu new];
-+   NSMenuItem *applicationItem = [NSMenuItem new];
-+   [menuBar addItem:applicationItem];
-+   NSMenu *applicationMenu = [[NSMenu alloc] initWithTitle:@"RStudio Server"];
-+   [applicationMenu addItemWithTitle:@"About RStudio Server" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
-+   [applicationMenu addItem:NSMenuItem.separatorItem];
-+   [applicationMenu addItemWithTitle:@"Quit RStudio Server" action:@selector(terminate:) keyEquivalent:@"q"];
-+   applicationItem.submenu = applicationMenu;
-+
-+   NSMenuItem *editItem = [NSMenuItem new];
-+   NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
-+   [editMenu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
-+   [editMenu addItem:NSMenuItem.separatorItem];
-+   [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
-+   [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
-+   [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
-+   [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
-+   editItem.submenu = editMenu;
-+   [menuBar addItem:editItem];
-+
-+   NSMenuItem *helpItem = [NSMenuItem new];
-+   NSMenu *helpMenu = [[NSMenu alloc] initWithTitle:@"Help"];
-+   NSMenuItem *accounts = [helpMenu addItemWithTitle:@"Admin Info…" action:@selector(showAccounts:) keyEquivalent:@""];
-+   accounts.target = delegate;
-+   helpItem.submenu = helpMenu;
-+   [menuBar addItem:helpItem];
-+   NSApp.mainMenu = menuBar;
-+   NSApp.helpMenu = helpMenu;
-+}
 +
 +int main(int argc, const char *argv[])
 +{
@@ -1991,47 +1405,49 @@ index 0000000000000000000000000000000000000000..ef9a393d1757e58aeb559c36ae9ab9c8
 +         if (error) fprintf(stderr, "%s\n", error.UTF8String);
 +         return error ? 1 : 0;
 +      }
-+      if (argc == 2)
++      if (argc == 2 && strcmp(argv[1], "--service-status") == 0)
 +      {
-+         if (strcmp(argv[1], "--service-status") == 0)
++         switch (serverService().status)
 +         {
-+            switch (serverService().status)
-+            {
 +            case SMAppServiceStatusEnabled: puts("enabled"); break;
 +            case SMAppServiceStatusRequiresApproval: puts("approval-required"); break;
 +            case SMAppServiceStatusNotFound: puts("not-found"); break;
 +            default: puts("disabled"); break;
-+            }
-+            return 0;
 +         }
++         return 0;
++      }
++      if (argc == 2 && strcmp(argv[1], "--version") == 0)
++      {
++         puts([[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String]);
++         return 0;
++      }
++      if (argc == 2)
++      {
 +         NSError *error = nil;
-+         BOOL success = NO;
++         BOOL success;
 +         if (strcmp(argv[1], "--enable-service") == 0)
 +         {
 +            success = enableService(&error);
 +            if (serverService().status == SMAppServiceStatusRequiresApproval)
 +            {
-+               fprintf(stderr, "Approve RStudio Server in System Settings > Login Items. Open RStudioServer.app for the settings shortcut.\n");
++               fprintf(stderr, "Approve RStudio Server in System Settings > Login Items.\n");
 +               return 3;
 +            }
 +         }
 +         else if (strcmp(argv[1], "--disable-service") == 0)
 +            success = disableService(&error);
-+         else
-+         {
-+            fprintf(stderr, "Usage: RStudioServer [--enable-service|--disable-service|--service-status|--validate-network ADDRESS PORT]\n");
-+            return 2;
-+         }
-+         if (!success)
-+            fprintf(stderr, "%s\n", error.localizedDescription.UTF8String);
++         else { fprintf(stderr, "Unknown service command.\n"); return 2; }
++         if (!success) fprintf(stderr, "%s\n", error.localizedDescription.UTF8String);
 +         return success ? 0 : 1;
 +      }
-+      NSApplication *app = [NSApplication sharedApplication];
-+      app.activationPolicy = NSApplicationActivationPolicyRegular;
-+      ServerAppDelegate *delegate = [ServerAppDelegate new];
-+      app.delegate = delegate;
-+      installMenus(delegate);
-+      [app run];
++      if (argc != 1) return 2;
++      NSURL *manager = [NSURL fileURLWithPath:@"/Applications/RStudioServerManager.app"];
++      if ([NSFileManager.defaultManager fileExistsAtPath:manager.path])
++         return [NSWorkspace.sharedWorkspace openURL:manager] ? 0 : 1;
++      NSAlert *alert = [NSAlert new];
++      alert.messageText = @"RStudio Server Base is installed";
++      alert.informativeText = @"Install RStudioServerManager.pkg to manage the service. The Server runs independently in the background. Its web interface is at http://127.0.0.1:8787 with the default configuration.";
++      [alert runModal];
 +   }
 +   return 0;
 +}

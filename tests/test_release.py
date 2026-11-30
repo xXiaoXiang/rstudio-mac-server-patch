@@ -24,23 +24,23 @@ class ReleasePlanningTests(unittest.TestCase):
         self.assertEqual([item["tag"] for item in planned], ["v2026.11.0+203", "v2027.01.0+8"])
 
     def test_published_version_is_not_built_again(self):
-        existing = [{"tag_name": "v2026.11.0+203", "draft": False, "body": "<!-- macos-patch-revision: 1 -->"}]
+        existing = [{"tag_name": "server-v2026.11.0+203", "draft": False, "body": "<!-- macos-server-base: 1 -->"}]
         self.assertEqual(release.plan([{"name": "v2026.11.0+203"}], existing, 1, (2026, 11)), [])
 
-    def test_new_patch_revision_and_incomplete_draft_can_be_built(self):
+    def test_only_new_upstream_or_explicit_dispatch_rebuilds_a_base(self):
         tags = [{"name": "v2026.11.0+203"}]
-        existing = [{"tag_name": "v2026.11.0+203", "draft": False, "body": "<!-- macos-patch-revision: 1 -->"}]
-        self.assertEqual(len(release.plan(tags, existing, 2, (2026, 11))), 1)
+        existing = [{"tag_name": "server-v2026.11.0+203", "draft": False, "body": "<!-- macos-server-base: 1 -->"}]
+        self.assertEqual(release.plan(tags, existing, 2, (2026, 11)), [])
         existing[0]["draft"] = True
         self.assertEqual(len(release.plan(tags, existing, 1, (2026, 11))), 1)
 
     def test_stable_names_and_explicit_rebuild(self):
         item = release.Release.parse("v2026.11.0+203").item(7)
-        self.assertEqual(item["package"], "RStudioServer-2026.11.0-203-arm64.pkg")
-        self.assertEqual(item["release_tag"], "v2026.11.0+203")
+        self.assertEqual(item["package"], "RStudioServerBase-2026.11.0-203-arm64.pkg")
+        self.assertEqual(item["release_tag"], "server-v2026.11.0+203")
         tags = [{"name": item["tag"]}]
-        existing = [{"tag_name": item["tag"], "draft": False,
-                     "body": "<!-- macos-patch-revision: 7 -->"}]
+        existing = [{"tag_name": item["release_tag"], "draft": False,
+                     "body": "<!-- macos-server-base: 1 -->"}]
         self.assertEqual(release.plan(tags, existing, 7, (2026, 11)), [])
         self.assertEqual(len(release.plan(tags, existing, 7, (2026, 11), item["tag"])), 1)
 
@@ -53,7 +53,7 @@ class ReleasePlanningTests(unittest.TestCase):
 
     def test_old_manual_build_does_not_replace_newest_release(self):
         tags = [{"name": "v2026.11.0+203"}]
-        existing = [{"tag_name": "v2027.01.0+8-macos.1", "draft": False}]
+        existing = [{"tag_name": "server-v2027.01.0+8-macos.1", "draft": False}]
         planned = release.plan(tags, existing, 1, (2026, 11), "v2026.11.0+203")
         self.assertFalse(planned[0]["make_latest"])
 
@@ -90,22 +90,21 @@ class PublishingTests(unittest.TestCase):
     def run_publish(self, remote_digest, new_release=False):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
-            package = output / "RStudioServer-2026.11.0-203-arm64.pkg"
+            package = output / "RStudioServerBase-2026.11.0-203-arm64.pkg"
             package.write_bytes(b"completed installer")
-            names = [package.name, "RStudioServer-2026.11.0-203-source.tar.gz",
+            names = [package.name, "RStudioServerBase-2026.11.0-203-source.tar.gz",
                      "PROVENANCE.json", "RELEASE-NOTES.md"]
             for name in names[1:]:
                 (output / name).write_text("build record")
             (output / "SHA256SUMS").write_text("".join(
                 release.digest(output / name) + "  " + name + "\n" for name in names))
-            uploaded = {"assets": [{"name": package.name,
-                        "digest": remote_digest or "sha256:" + release.digest(package)}]}
+            uploaded = {"assets": [{"name": name, "digest": (remote_digest if remote_digest and name == package.name else "sha256:" + release.digest(output / name))} for name in names + ["SHA256SUMS"]]}
             response = subprocess.CompletedProcess([], 0, '{"draft":false}', "")
             args = SimpleNamespace(tag="v2026.11.0+203", output=output,
                 repository="example/patches", commit="abc123", latest=True)
             records = [] if new_release else [{
-                "id": 123, "tag_name": "v2026.11.0+203", "draft": True}]
-            responses = ([json.dumps({"id": 456, "tag_name": args.tag, "draft": True}),
+                "id": 123, "tag_name": "server-v2026.11.0+203", "draft": True}]
+            responses = ([json.dumps({"id": 456, "tag_name": "server-" + args.tag, "draft": True}),
                           json.dumps(uploaded)] if new_release else None)
             with patch.object(release, "command") as command, \
                  patch.object(release, "gh_pages", return_value=records) as pages, \
@@ -123,7 +122,7 @@ class PublishingTests(unittest.TestCase):
                     self.assertEqual(created.args[0], ["gh", "api", "--method", "POST",
                         "repos/example/patches/releases", "--input", "-"])
                     payload = json.loads(created.kwargs["input"])
-                    self.assertEqual(payload["tag_name"], args.tag)
+                    self.assertEqual(payload["tag_name"], "server-" + args.tag)
                     self.assertEqual(payload["target_commitish"], args.commit)
                     self.assertEqual(payload["body"], (output / "RELEASE-NOTES.md").read_text())
                     self.assertTrue(payload["draft"])
@@ -131,24 +130,24 @@ class PublishingTests(unittest.TestCase):
                                      "repos/example/patches/releases/456")
                 return [call.args[0] for call in command.call_args_list]
 
-    def test_publish_uploads_only_pkg_and_preserves_existing_tag(self):
+    def test_publish_uploads_matching_source_records_and_preserves_tag(self):
         calls = self.run_publish(None)
         upload = calls[0]
         self.assertEqual(upload[:3], ["gh", "release", "upload"])
         self.assertEqual(upload[-2], "--clobber")
-        self.assertTrue(upload[-1].endswith("RStudioServer-2026.11.0-203-arm64.pkg"))
+        self.assertTrue(upload[-1].endswith("RStudioServerBase-2026.11.0-203-arm64.pkg"))
         self.assertEqual(len(upload), 8)
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[1][:3], ["gh", "release", "edit"])
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(calls[-1][:3], ["gh", "release", "edit"])
 
     def test_bad_uploaded_digest_prevents_tag_update_and_publication(self):
         calls = self.run_publish("sha256:" + "0" * 64)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 5)
 
     def test_new_draft_uses_create_response_when_release_list_is_stale(self):
         calls = self.run_publish(None, new_release=True)
         self.assertEqual(calls[0][:3], ["gh", "release", "upload"])
-        self.assertEqual(calls[1][:3], ["gh", "release", "edit"])
+        self.assertEqual(calls[-1][:3], ["gh", "release", "edit"])
 
 
 if __name__ == "__main__":

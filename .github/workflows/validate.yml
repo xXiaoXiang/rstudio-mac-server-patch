@@ -1,7 +1,7 @@
-name: Validate patch automation
+name: Validate Server Base
 on:
   push:
-    branches: [main]
+    branches: [server-base]
   pull_request:
 
 permissions:
@@ -28,3 +28,27 @@ jobs:
         run: python3 tools/release.py apply --source upstream --tag v2026.11.0+203
       - name: Check shell syntax
         run: bash -n tools/build-macos.sh
+
+  native-service:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rstudio/rstudio
+          ref: v2026.11.0+203
+          path: upstream
+          persist-credentials: false
+      - run: python3 tools/release.py apply --source upstream --tag v2026.11.0+203
+      - name: Compile the minimal service host
+        run: |
+          cmake -S upstream/src/cpp/server/extras/macos -B service-build -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
+          cmake --build service-build --parallel 3
+      - name: Check service, installation and configuration lifecycle
+        run: |
+          python3 upstream/dependencies/osx/test-server-integration.py
+          python3 upstream/dependencies/osx/test-server-administration.py
+          python3 upstream/dependencies/osx/test-server-package.py

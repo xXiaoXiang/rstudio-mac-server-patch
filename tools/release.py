@@ -42,9 +42,9 @@ class Release:
         return {
             "tag": self.tag,
             "version": self.version,
-            "release_tag": self.tag,
+            "release_tag": "server-" + self.tag,
             "artifact": self.tag.replace("+", "-"),
-            "package": "RStudioServer-" + self.version.replace("+", "-")
+            "package": "RStudioServerBase-" + self.version.replace("+", "-")
                        + "-arm64.pkg",
         }
 
@@ -101,13 +101,13 @@ def plan(tags, existing, revision, minimum, requested="", limit=4):
         candidates = [selected]
     else:
         candidates = sorted(set(candidates), key=lambda release: release.parts)
-    marker = "<!-- macos-patch-revision: " + str(revision) + " -->"
+    marker = "<!-- macos-server-base: 1 -->"
     published = {item["tag_name"] for item in existing if not item.get("draft", False)
                  and marker in item.get("body", "")}
     all_versions = [release.parts for release in candidates]
     for item in existing:
         try:
-            all_versions.append(Release.parse(item["tag_name"].split("-macos.")[0], minimum).parts)
+            all_versions.append(Release.parse(item["tag_name"].removeprefix("server-").split("-macos.")[0], minimum).parts)
         except ValueError:
             pass
     newest = max(all_versions, default=())
@@ -167,11 +167,15 @@ def provenance_command(args):
         raise ValueError("Built version does not match the requested release: " + built_version)
     if git(args.source, "status", "--porcelain"):
         raise ValueError("Unexpected uncommitted source changes")
-    source_name = "RStudioServer-" + release.version.replace("+", "-") + "-source.tar.gz"
+    source_name = "RStudioServerBase-" + release.version.replace("+", "-") + "-source.tar.gz"
     source_archive = output / source_name
     command(["git", "-C", str(args.source), "archive", "--format=tar.gz",
              "--prefix=rstudio-macos-server/", "--output=" + str(source_archive), "HEAD"])
     record = {
+        "component": "server-base",
+        "service_api": 1,
+        "package_file": package.name,
+        "source_file": source_name,
         "upstream": "https://github.com/rstudio/rstudio",
         "upstream_tag": release.tag,
         "upstream_commit": git(args.source, "rev-parse", release.tag + "^{commit}"),
@@ -191,24 +195,26 @@ def provenance_command(args):
     }
     (output / "PROVENANCE.json").write_text(json.dumps(record, indent=2) + "\n")
     notes = (
-        "Native arm64 macOS Server build based on RStudio " + release.version + ".\n\n"
-        "This is a community macOS port, not an official Posit macOS Server package. "
-        "The app is ad hoc signed and the PKG is unsigned; Developer ID signing and "
-        "Apple notarization are not configured in this workflow.\n\n"
-        "Install R separately. Quit active Server sessions and the control app before "
-        "installing/upgrading. Open RStudioServer.app afterward and approve background "
-        "startup in System Settings when requested. Existing user homes are preserved.\n\n"
-        "GitHub's automatic source ZIP/tar.gz contain the patch repository at the original release tag, not the full RStudio tree. "
-        "For replacement packages use the exact patch-source commit linked below. "
-        "Reconstruct the matching source using the upstream tag and tools/release.py apply. "
-        "The full patched source and build records are also retained in the linked Actions run. "
-        "Live account/PAM and service tests are optional developer tools and do not run in CI.\n"
+        "Native arm64 macOS Server Base built from RStudio " + release.version + ".\n\n"
+        "Install this package for the Server engine, matching browser UI, PAM configuration "
+        "and system service. R is installed separately. A first installation enables and "
+        "starts the background service; macOS may require approval under System Settings > "
+        "Login Items. Upgrades preserve disabled startup, existing settings and user homes.\n\n"
+        "The independently versioned RStudioServerManager.app is available from manager-v* "
+        "releases, either alone or in a full installer with the latest Server Base. "
+        "Manager-only updates do not replace or restart this Server.\n\n"
+        "This community port is not an official Posit package. The service app is ad hoc "
+        "signed and the PKG is unsigned; Developer ID signing/notarization are not configured. "
+        "Quit active RStudio Server sessions before updating the base package.\n\n"
+        "The matching full patched source, provenance and checksums are attached. "
+        "GitHub automatic source archives contain this patch repository, not RStudio's full tree.\n"
     )
     notes += ("\n\nUpstream: " + release.tag + " (" + record["upstream_commit"] + ").\n"
               + "[Exact patch source](https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "xXiaoXiang/rstudio-mac-server-patch")
               + "/tree/" + record["patch_repository_commit"] + "): " + record["patch_repository_commit"] + ".\n"
               + "Package SHA256: " + record["package_sha256"] + ".\n\n"
               + "[Build and source artifacts](" + record["workflow_url"] + ").\n\n"
+              + "<!-- macos-server-base: 1 -->\n"
               + "<!-- macos-patch-revision: " + str(data["revision"]) + " -->\n")
     (output / "RELEASE-NOTES.md").write_text(notes)
     assets = [package, source_archive, output / "PROVENANCE.json", output / "RELEASE-NOTES.md"]
@@ -229,7 +235,7 @@ def publish_command(args):
         if path.is_symlink() or digest(path) != expected:
             raise ValueError("Release asset checksum mismatch: " + name)
         assets.append(str(path))
-    expected_names = {item["package"], "RStudioServer-" + release.version.replace("+", "-")
+    expected_names = {item["package"], "RStudioServerBase-" + release.version.replace("+", "-")
                       + "-source.tar.gz", "PROVENANCE.json", "RELEASE-NOTES.md"}
     if {Path(path).name for path in assets} != expected_names:
         raise ValueError("Incomplete release assets")
@@ -241,25 +247,28 @@ def publish_command(args):
         # The release-list API can lag behind a successful create. Use the
         # create response directly instead of immediately listing it again.
         payload = {"tag_name": item["release_tag"], "target_commitish": args.commit,
-                   "name": "RStudio Server " + release.version + " for macOS arm64",
+                   "name": "RStudio Server Base " + release.version + " for macOS arm64",
                    "body": (output / "RELEASE-NOTES.md").read_text(), "draft": True}
         current = json.loads(subprocess.check_output(
             ["gh", "api", "--method", "POST", "repos/" + args.repository + "/releases",
              "--input", "-"], input=json.dumps(payload), text=True))
         if current.get("tag_name") != item["release_tag"] or not current.get("id"):
             raise ValueError("Release creation returned an unexpected tag or missing ID")
-    # Check all build artifacts above, but attach only the completed installer.
-    expected_digest = "sha256:" + digest(output / item["package"])
-    existing_asset = next((asset for asset in current.get("assets", [])
-                           if asset["name"] == item["package"]), {})
-    if existing_asset.get("digest") != expected_digest:
-        command(["gh", "release", "upload", item["release_tag"], "--repo", args.repository,
-                 "--clobber", str(output / item["package"])])
+    # Publish the exact binary, matching full source and records as one release.
+    release_assets = [Path(path) for path in assets] + [output / "SHA256SUMS"]
+    for path in release_assets:
+        expected_digest = "sha256:" + digest(path)
+        existing_asset = next((asset for asset in current.get("assets", [])
+                               if asset["name"] == path.name), {})
+        if existing_asset.get("digest") != expected_digest:
+            command(["gh", "release", "upload", item["release_tag"], "--repo", args.repository,
+                     "--clobber", str(path)])
     uploaded = json.loads(subprocess.check_output(["gh", "api", "repos/" + args.repository
         + "/releases/" + str(current["id"])], text=True))
-    package_asset = next(asset for asset in uploaded["assets"] if asset["name"] == item["package"])
-    if package_asset.get("digest") != expected_digest:
-        raise ValueError("Uploaded package digest does not match the completed build")
+    for path in release_assets:
+        asset = next((asset for asset in uploaded["assets"] if asset["name"] == path.name), {})
+        if asset.get("digest") != "sha256:" + digest(path):
+            raise ValueError("Uploaded asset digest does not match the build: " + path.name)
     # Create a missing release tag; never rewrite an existing source snapshot.
     reference = "repos/" + args.repository + "/git/ref/tags/" + quote(item["release_tag"], safe="")
     result = subprocess.run(["gh", "api", reference], capture_output=True, text=True)
@@ -269,7 +278,7 @@ def publish_command(args):
         command(["gh", "api", "--method", "POST", "repos/" + args.repository + "/git/refs",
                  "-f", "ref=refs/tags/" + item["release_tag"], "-f", "sha=" + args.commit])
     command(["gh", "release", "edit", item["release_tag"], "--repo", args.repository,
-             "--title", "RStudio Server " + release.version + " for macOS arm64",
+             "--title", "RStudio Server Base " + release.version + " for macOS arm64",
              "--notes-file", str(output / "RELEASE-NOTES.md"),
              "--draft=false", "--latest=" + str(args.latest).lower()])
 
