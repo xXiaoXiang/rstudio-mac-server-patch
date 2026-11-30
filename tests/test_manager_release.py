@@ -82,6 +82,11 @@ class PlanningTests(unittest.TestCase):
         self.assertIn("/Library/Application Support/RStudioServer/Manager", manager_cmake)
         self.assertNotIn("MACOSX_BUNDLE", manager_cmake)
 
+    def test_manager_preinstall_quotes_support_path_with_spaces(self):
+        script = (ROOT / "manager/package/scripts/preinstall").read_text()
+        self.assertIn('APP="/Library/Application Support/RStudioServer/Manager"', script)
+        self.assertIn('LEGACY="/Applications/RStudioServerManager.app"', script)
+
 
 class ArtifactTests(unittest.TestCase):
     def fixture(self, directory):
