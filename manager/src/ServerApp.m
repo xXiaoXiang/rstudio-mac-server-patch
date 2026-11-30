@@ -253,12 +253,12 @@ int main(int argc, const char *argv[])
       }
       if (argc == 2 && strcmp(argv[1], "--version") == 0)
       {
-         puts([[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] UTF8String]);
+         puts(RSTUDIO_MANAGER_VERSION);
          return 0;
       }
       if (argc != 1) { fprintf(stderr, "Unknown manager command.\n"); return 2; }
       NSApplication *app = [NSApplication sharedApplication];
-      app.activationPolicy = NSApplicationActivationPolicyRegular;
+      app.activationPolicy = NSApplicationActivationPolicyAccessory;
       ServerAppDelegate *delegate = [ServerAppDelegate new];
       app.delegate = delegate;
       installMenus(delegate);

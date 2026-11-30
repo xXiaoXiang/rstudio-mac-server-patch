@@ -25,10 +25,13 @@ upstream RStudio checkout or build dependencies.
   the same Manager component plus the latest verified, published Server Base.
   The Server is reused as a component; it is not recompiled for Manager releases.
 
-Server Base retains `/Applications/RStudioServer.app` and its service identity
-for compatibility. The separate UI is `/Applications/RStudioServerManager.app`.
-The Manager also supports the previously released all-in-one Server installation.
-Close Manager before a Manager-only update. Quit all Server R sessions before a
+Server Base installs one visible app, `/Applications/RStudioServer.app`, which
+contains the signed service host and opens the separately versioned Manager.
+Manager binaries/helpers live under `/Library/Application Support/RStudioServer/Manager`;
+no second app bundle is installed. Its installer removes the earlier standalone
+Manager app after checking its bundle ID and confirming it is not running. The
+Manager also supports previously released all-in-one Server installations.
+Close the Manager window before a Manager-only update. Quit all Server R sessions before a
 Base or Full update. Settings, accounts and user homes are preserved.
 
 A first Base installation prepares authentication/configuration, enables startup

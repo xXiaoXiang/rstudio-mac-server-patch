@@ -8,8 +8,8 @@ NSString *RStudioServerBinPath(void)
 }
 NSString *RStudioManagerTool(NSString *name)
 {
-   return [[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Resources/app/bin"]
-      stringByAppendingPathComponent:name];
+   NSString *manager = @"/Library/Application Support/RStudioServer/Manager/bin";
+   return [manager stringByAppendingPathComponent:name];
 }
 
 static int runServiceHost(NSString *argument, NSString **output)

@@ -66,6 +66,7 @@ jobs:
       - name: Write pinned build plan
         run: python3 -c 'import os,pathlib; pathlib.Path(os.environ["PLAN_PATH"]).write_text(os.environ["BUILD_PLAN"])'
       - name: Download and verify the completed Server Base
+        if: '!fromJSON(needs.plan.outputs.plan).reuse_manager'
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_REPOSITORY: ${{ github.repository }}
@@ -84,6 +85,12 @@ jobs:
       - name: Check Manager helpers and native command generation
         if: '!fromJSON(needs.plan.outputs.plan).reuse_manager'
         run: python3 -m unittest discover -s tests -v
+      - name: Download and verify the completed Server Base
+        if: fromJSON(needs.plan.outputs.plan).reuse_manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: python3 tools/manager_release.py download --repository "$TARGET_REPOSITORY" --plan "$PLAN_PATH" --output base-input
       - name: Compose the full installer without rebuilding Server
         run: python3 tools/manager_release.py compose --plan "$PLAN_PATH" --base base-input --output dist
       - name: Record matching sources, provenance and checksums

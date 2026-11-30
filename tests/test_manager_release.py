@@ -78,6 +78,9 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(xml.find("options").get("hostArchitectures"), "arm64")
         self.assertEqual(xml.find("domains").get("enable_currentUserHome"), "false")
         self.assertEqual({node.text for node in xml.findall("pkg-ref")}, {"base.pkg", "manager.pkg"})
+        manager_cmake = (ROOT / "manager/CMakeLists.txt").read_text()
+        self.assertIn("/Library/Application Support/RStudioServer/Manager", manager_cmake)
+        self.assertNotIn("MACOSX_BUNDLE", manager_cmake)
 
 
 class ArtifactTests(unittest.TestCase):

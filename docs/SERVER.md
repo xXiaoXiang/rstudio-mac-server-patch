@@ -3,8 +3,10 @@
 The Server and native Manager are independent packages for arm64 macOS 13+.
 Server Base installs `/Applications/RStudioServer.app`; its small executable owns
 the background service, while its resources contain rserver, rsession and the
-matching browser UI. The controls/help are in the separately versioned
-`/Applications/RStudioServerManager.app`. Electron Desktop remains `RStudio.app`.
+matching browser UI. The separately versioned Manager executable and helpers live
+under `/Library/Application Support/RStudioServer/Manager`. The service host in
+the signed Server app launches its UI, so there is only one visible app. Electron
+Desktop remains `RStudio.app`.
 
 ## Install and update
 
@@ -12,10 +14,12 @@ Install R separately (for example native Homebrew R). Choose the **Full** PKG fo
 a new installation, or install **Server Base** and then **Manager only**. The Full
 installer includes the original two component packages and records them separately.
 Manager only also works with the previously released combined RStudioServer.app.
+When upgrading from that release, quit its standalone Manager first; the new
+Manager installer removes that matching old app bundle after verifying its ID.
 
 Before updating Base or Full, quit every R session with **Session → Quit Session**;
 closing a browser tab is insufficient. Before updating Manager only, close its
-window/app; Server sessions can remain running. A Manager-only update changes
+window; Server sessions can remain running. A Manager-only update changes
 neither Server files nor its running/startup state. Existing user homes, account
 records and administrator configuration are retained.
 
@@ -38,7 +42,7 @@ bundled. The [README](../README.md) describes the release assets and workflows;
 
 ## Service and configuration controls
 
-Open **RStudioServerManager.app**. The main window shows running and automatic
+Open **RStudioServer.app**. Its launcher opens the Manager window, which shows running and automatic
 startup states, with independent start/stop and enable/disable controls. Enabling
 startup requests registration through the installed Base service host. If approval
 is pending, follow the System Settings shortcut. A manual start with startup disabled
@@ -87,7 +91,7 @@ sudo /Applications/RStudioServer.app/Contents/Resources/app/bin/uninstall-rstudi
 
 This removes the Base app, service registration and installer-owned service identity.
 User accounts/homes, modified or pre-existing settings, logs and database are
-preserved. Manager is a separate app and receipt. If you selected Conda R, use
+preserved. Manager files have a separate receipt under `/Library/Application Support`. If you selected Conda R, use
 **Use System R** before removing Manager because that R selection uses Manager's
 session launcher. Removing or updating Manager does not uninstall Base.
 
@@ -235,10 +239,10 @@ does not bundle a Conda distribution.
 CLI equivalents after installing Manager:
 
 ```sh
-sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-conda create /opt/conda/bin/conda shared-r 4.6 3.14
-sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-conda select /Library/RStudioServer/conda-envs/shared-r
+sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-conda create /opt/conda/bin/conda shared-r 4.6 3.14
+sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-conda select /Library/RStudioServer/conda-envs/shared-r
 # Quit sessions and stop Server before restoring:
-sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-conda system
+sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-conda system
 ```
 
 `/etc/rstudio/shared-conda-prefix` stores the selection. Original R settings remain
@@ -285,7 +289,7 @@ choose whether it is hidden, then copy the **Create User** command into Terminal
 The helper uses macOS utilities and does not require Python or Homebrew. Example:
 
     sudo /bin/mkdir -m 755 /Users/RStudioHomes
-    sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-users create-user rstudio_alice --home /Users/RStudioHomes/rstudio_alice --hidden
+    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users create-user rstudio_alice --home /Users/RStudioHomes/rstudio_alice --hidden
 
 The storage parent must already exist; mkdir is needed only once. Account
 creation securely prompts for a password in Terminal. Sign in to the Server with
@@ -302,7 +306,7 @@ ownership. An administrator can prepare a dedicated APFS volume, for example:
     sudo /usr/sbin/chown root:wheel /Volumes/RStudioData
     sudo /bin/chmod 755 /Volumes/RStudioData
     sudo /bin/mkdir -m 755 /Volumes/RStudioData/RStudioHomes
-    sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-users create-user rstudio_alice --home /Volumes/RStudioData/RStudioHomes/rstudio_alice --hidden
+    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users create-user rstudio_alice --home /Volumes/RStudioData/RStudioHomes/rstudio_alice --hidden
 
 Use the actual mounted volume name. The volume must be mounted and unlocked
 before the user starts an R session; a login-screen hidden account does not
@@ -311,9 +315,9 @@ automatically unlock external storage.
 Choose **Change Visibility** or **Delete User** in the help window for their
 individual commands. Only accounts created by this helper can be modified by it:
 
-    sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-users set-user-visibility rstudio_alice visible
-    sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-users set-user-visibility rstudio_alice hidden
-    sudo /Applications/RStudioServerManager.app/Contents/Resources/app/bin/rstudio-server-users delete-user rstudio_alice
+    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users set-user-visibility rstudio_alice visible
+    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users set-user-visibility rstudio_alice hidden
+    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users delete-user rstudio_alice
 
 Quit all of that user's sessions before deletion. Deletion refuses active
 processes and changed account identities. It preserves the home and changes its

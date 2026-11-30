@@ -32,10 +32,13 @@ Exit 3 when enabling means macOS approval is required. The installer must not cl
 the daemon is running before approval. Fresh installations request startup;
 upgrades preserve the previously disabled/enabled choice.
 
-Manager has a separate bundle and PKG identity,
-`org.rstudio.RStudioServerManager`, and `/Applications/RStudioServerManager.app`.
-It calls the installed Base's service interface rather than registering a daemon
-under its own bundle. The Manager-only installer only updates its app and helpers;
+Manager has a separate PKG identity, `org.rstudio.RStudioServerManager`, and
+installs its accessory UI executable/helpers under
+`/Library/Application Support/RStudioServer/Manager`. It is not a Finder/Launchpad
+app. The signed `/Applications/RStudioServer.app` bundle has a stable launcher
+that opens the external Manager UI, so Manager-only updates leave the Base bundle
+and its SMAppService registration unchanged. The Manager-only installer updates
+only the Manager files;
 it must not replace Base, mutate settings, require R sessions to quit, register a
 service, or restart Server. Its own UI must be closed before replacement.
 

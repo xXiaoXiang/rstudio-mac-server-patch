@@ -3,6 +3,7 @@
   "release_tag_prefix": "server-v",
   "package_identifier": "org.rstudio.RStudioServer.pkg",
   "bundle": "/Applications/RStudioServer.app",
-  "manager_bundle": "/Applications/RStudioServerManager.app",
-  "service_api": 1
+  "manager_support": "/Library/Application Support/RStudioServer/Manager",
+  "service_api": 1,
+  "single_visible_app": true
 }

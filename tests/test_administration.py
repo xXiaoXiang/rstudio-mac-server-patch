@@ -16,7 +16,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN = ROOT / "manager/helpers"
 CONTROL = Path(os.environ.get("RSTUDIO_SERVER_CONTROL", str(
-    ROOT / ".cache/manager-build/RStudioServerManager.app/Contents/MacOS/RStudioServerManager")))
+    ROOT / ".cache/manager-build/RStudioServerManager")))
 
 
 class AdministrationTests(unittest.TestCase):

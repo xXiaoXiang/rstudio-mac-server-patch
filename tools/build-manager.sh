@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the independent Manager using only the macOS SDK, CMake and Ninja.
+# Build the separately versioned Manager overlay using CMake and Ninja.
 set -euo pipefail
 [ "$#" -eq 2 ] || { echo 'Usage: bash tools/build-manager.sh VERSION OUTPUT_DIRECTORY' >&2; exit 2; }
 [ "$(uname -sm)" = 'Darwin arm64' ] || { echo 'Native arm64 macOS is required.' >&2; exit 1; }
@@ -16,14 +16,11 @@ PAYLOAD=$(mktemp -d "$BUILD/payload.XXXXXX")
 COMPONENTS=$(mktemp "$BUILD/components.XXXXXX")
 trap 'rm -rf "$PAYLOAD"; rm -f "$COMPONENTS"' EXIT
 DESTDIR="$PAYLOAD" cmake --install "$BUILD"
-APP="$PAYLOAD/Applications/RStudioServerManager.app"
-[ "$(/usr/bin/lipo -archs "$APP/Contents/MacOS/RStudioServerManager")" = arm64 ]
-/usr/bin/codesign --force --deep --sign "${RSTUDIO_MACOS_SIGN_IDENTITY:--}" "$APP"
-/usr/bin/codesign --verify --deep --strict "$APP"
-/usr/bin/pkgbuild --analyze --root "$PAYLOAD" "$COMPONENTS"
-/usr/bin/plutil -replace '0.BundleIsRelocatable' -bool false "$COMPONENTS"
-/usr/bin/plutil -replace '0.BundleIsVersionChecked' -bool false "$COMPONENTS"
-args=(--root "$PAYLOAD" --component-plist "$COMPONENTS" --scripts "$ROOT/manager/package/scripts"
+APP="$PAYLOAD/Library/Application Support/RStudioServer/Manager"
+[ "$(/usr/bin/lipo -archs "$APP/RStudioServerManager")" = arm64 ]
+/usr/bin/codesign --force --sign "${RSTUDIO_MACOS_SIGN_IDENTITY:--}" "$APP/RStudioServerManager"
+/usr/bin/codesign --verify --strict "$APP/RStudioServerManager"
+args=(--root "$PAYLOAD" --scripts "$ROOT/manager/package/scripts"
  --identifier org.rstudio.RStudioServerManager.pkg --version "$VERSION" --install-location / --ownership recommended)
 if [ -n "${RSTUDIO_MACOS_INSTALLER_IDENTITY:-}" ]; then args+=(--sign "$RSTUDIO_MACOS_INSTALLER_IDENTITY"); fi
 /usr/bin/pkgbuild "${args[@]}" "$OUTPUT/RStudioServerManager-$VERSION-arm64.pkg"
