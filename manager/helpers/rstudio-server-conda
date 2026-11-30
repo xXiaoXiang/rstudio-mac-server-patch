@@ -89,7 +89,7 @@ validateEnvironment() {
  [ "$PREFIX" != / ] && [ -f "$PREFIX/conda-meta/history" ] &&
  [ -x "$PREFIX/bin/R" ] && [ -f "$PREFIX/lib/R/lib/libR.dylib" ] ||
   { fail "Choose the environment folder containing conda-meta/history and bin/R (for example, /opt/conda/envs/shared-r), not the parent envs folder: $PREFIX"; return 1; }
- /usr/bin/lipo -verify_arch arm64 "$PREFIX/lib/R/lib/libR.dylib" || return 1
+ /usr/bin/lipo "$PREFIX/lib/R/lib/libR.dylib" -verify_arch arm64 || return 1
  # Confirm that the selected R reports the expected home.
  local home
  home=$(/usr/bin/env -i PATH="$PREFIX/bin:/usr/bin:/bin" HOME=/var/empty \
