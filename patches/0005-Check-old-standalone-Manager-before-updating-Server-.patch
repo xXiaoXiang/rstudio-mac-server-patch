@@ -1,0 +1,23 @@
+From 3d97b125f0ed68148710457a8d90d3b56c84a589 Mon Sep 17 00:00:00 2001
+From: Xiang Xiao <baron@XiangdeMBP.bulan>
+Date: Mon, 30 Nov 2026 15:15:23 +0800
+Subject: [PATCH 5/5] Check old standalone Manager before updating Server Base
+
+---
+ package/osx-server/scripts/preinstall | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/package/osx-server/scripts/preinstall b/package/osx-server/scripts/preinstall
+index cf68fabfece8317880f0cb1848f83930e0af6562..e33903b84387f3a2f7de47254d54049845deee77 100755
+--- a/package/osx-server/scripts/preinstall
++++ b/package/osx-server/scripts/preinstall
+@@ -19,6 +19,9 @@ if [ ! -e "$APP" ] && [ ! -L "$APP" ]; then
+  /usr/bin/touch "$STATE/upgrade-startup"
+ fi
+ if [ -d "$APP" ]; then
++ if /usr/bin/pgrep -f '/Applications/RStudioServerManager.app/Contents/MacOS/RStudioServerManager' >/dev/null; then
++    echo 'Quit the legacy standalone RStudio Server Manager before upgrading. The Server will use its in-app Manager after this update.' >&2; exit 1
++ fi
+  [ "$(/usr/bin/stat -f '%u' "$APP")" = 0 ] || {
+     echo 'The existing Server app must be administrator-installed and root-owned.' >&2; exit 1
+  }
