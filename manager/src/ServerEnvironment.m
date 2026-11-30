@@ -20,6 +20,7 @@ static NSString *quote(NSString *value)
 @property(strong) NSMutableArray<NSControl *> *actions;
 @property(strong) NSProgressIndicator *progress;
 @property BOOL busy;
+@property(copy) NSArray<NSString *> *retryArguments;
 @end
 
 @implementation ServerEnvironmentController
@@ -94,6 +95,7 @@ static NSString *quote(NSString *value)
    self.progress.style = NSProgressIndicatorStyleSpinning;
    self.progress.displayedWhenStopped = NO;
    [window.contentView addSubview:self.progress];
+   [self addButton:@"Disk Access Help…" frame:NSMakeRect(65, 14, 200, 30) action:@selector(diskAccessHelp:)];
    [self addButton:@"Refresh" frame:NSMakeRect(570, 14, 145, 30) action:@selector(refresh:)];
    [self refresh:nil];
    return self;
@@ -117,13 +119,56 @@ static NSString *quote(NSString *value)
    panel.canChooseDirectories = YES;
    panel.canChooseFiles = NO;
    panel.canCreateDirectories = NO;
+   panel.prompt = @"Allow Access";
+   if (self.prefix.stringValue.length)
+      panel.directoryURL = [NSURL fileURLWithPath:self.prefix.stringValue isDirectory:YES];
    panel.message = @"Select the Conda environment folder containing bin/R and conda-meta.";
    if ([panel runModal] == NSModalResponseOK) self.prefix.stringValue = panel.URL.path;
+}
+
+- (void)diskAccessHelp:(id)sender
+{
+   NSAlert *alert = [NSAlert new];
+   alert.messageText = @"Allow access to the Conda disk";
+   alert.informativeText = @"1. Choose the environment folder to allow Manager to access it. Respond Allow if macOS asks.\n\n2. If access was previously denied, open Privacy Settings → Files and Folders → RStudioServer and enable Removable Volumes. Quit and reopen the app if requested.\n\n3. Retry the operation. Administrator operations may still be denied separately by macOS. In that case, copy the command and run it in Terminal, allowing Terminal access to the disk when prompted. Server sessions also need access to the disk.\n\nDisk access does not change file ownership. Shared R and Conda must remain administrator-controlled.";
+   [alert addButtonWithTitle:@"Choose Folder…"];
+   [alert addButtonWithTitle:@"Open Privacy Settings"];
+   NSButton *copy = [alert addButtonWithTitle:@"Copy Command & Open Terminal"];
+   copy.enabled = self.retryArguments.count > 0;
+   NSButton *retry = [alert addButtonWithTitle:@"Retry"];
+   retry.enabled = self.retryArguments.count > 0;
+   [alert addButtonWithTitle:@"Cancel"];
+   NSModalResponse response = [alert runModal];
+   if (response == NSAlertFirstButtonReturn)
+   {
+      [self browse:nil];
+      if (self.retryArguments.count == 2 && [self.retryArguments[0] isEqualToString:@"select"])
+         self.retryArguments = @[@"select", self.prefix.stringValue];
+      self.output.string = @"After choosing the environment folder, click Use Conda R to try again. If administrator access is still denied, open Disk Access Help and choose Copy Command & Open Terminal.";
+   }
+   else if (response == NSAlertSecondButtonReturn)
+   {
+      [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+         @"x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"]];
+   }
+   else if (response == NSAlertThirdButtonReturn)
+   {
+      NSMutableArray *parts = [NSMutableArray arrayWithObjects:@"sudo", quote(RStudioManagerTool(@"rstudio-server-conda")), nil];
+      for (NSString *arg in self.retryArguments) [parts addObject:quote(arg)];
+      NSString *command = [parts componentsJoinedByString:@" "];
+      [NSPasteboard.generalPasteboard clearContents];
+      [NSPasteboard.generalPasteboard setString:command forType:NSPasteboardTypeString];
+      self.output.string = [@"Run this command in Terminal. If macOS asks, allow Terminal to access the disk:\n\n" stringByAppendingString:command];
+      [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Utilities/Terminal.app"]];
+   }
+   else if (response == NSAlertFirstButtonReturn + 3)
+      [self run:self.retryArguments];
 }
 
 - (void)run:(NSArray<NSString *> *)arguments
 {
    if (self.busy) return;
+   self.retryArguments = [arguments copy];
    NSString *tool = RStudioManagerTool(@"rstudio-server-conda");
    if (![NSFileManager.defaultManager isExecutableFileAtPath:tool] ||
        ![NSFileManager.defaultManager isExecutableFileAtPath:[RStudioServerBinPath() stringByAppendingPathComponent:@"rsession"]])
@@ -133,7 +178,8 @@ static NSString *quote(NSString *value)
    }
    NSMutableArray *parts = [NSMutableArray arrayWithObject:quote(tool)];
    for (NSString *arg in arguments) [parts addObject:quote(arg)];
-   NSString *command = [[parts componentsJoinedByString:@" "] stringByAppendingString:@" 2>&1"];
+   NSString *command = [@"cd / && " stringByAppendingString:
+      [[parts componentsJoinedByString:@" "] stringByAppendingString:@" 2>&1"]];
    command = [command stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
    command = [command stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
    NSString *source = [NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges", command];
@@ -152,6 +198,13 @@ static NSString *quote(NSString *value)
          for (NSControl *action in self.actions) action.enabled = YES;
          [self.progress stopAnimation:nil];
          [self refresh:nil];
+         if (!result && ([message containsString:@"Directory access denied:"] ||
+                         [message containsString:@"Operation not permitted"] ||
+                         [message containsString:@"Permission denied"]))
+         {
+            self.retryArguments = arguments;
+            [self diskAccessHelp:nil];
+         }
       });
    });
 }

@@ -20,6 +20,19 @@ validPath() {
 }
 validName() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]{0,47}$ ]] || fail 'Use an environment name of 1–48 letters, digits, underscores or hyphens, beginning with a letter.'; }
 validSpec() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.=,+*'<>!'-]*$ ]] || fail "Invalid Conda package specification: $1"; }
+resolveDirectory() {
+ local resolved
+ if ! resolved=$(cd "$1" && /bin/pwd -P 2>&1) 2>/dev/null; then
+  if [[ "$resolved" = *'Operation not permitted'* ]] || [[ "$resolved" = *'Permission denied'* ]] || [ -d "$1" ]; then
+   fail "Directory access denied: $1
+Use Disk Access Help in the R Environment window to choose this folder, open macOS privacy settings, or copy the operation for Terminal. Administrator authorization does not override macOS privacy controls."
+  else
+   fail "Cannot resolve directory: $1. Check the path and that its volume is mounted."
+  fi
+  return 1
+ fi
+ printf '%s\n' "$resolved"
+}
 checkStopped() {
  if /bin/launchctl print "$SERVICE" >/dev/null 2>&1 || /usr/bin/pgrep -x rsession >/dev/null; then
   fail 'Quit all RStudio Server R sessions and stop the Server before changing R environments.'
@@ -46,7 +59,7 @@ lockSettings() {
 }
 secureAncestry() {
  local dir
- dir=$(cd "$1" && /bin/pwd -P)
+ dir=$(resolveDirectory "$1") || return 1
  while :; do
   secureDir "$dir"
   [ "$dir" = / ] && break
@@ -57,7 +70,7 @@ condaTool() {
  validPath "$1"
  [ -x "$1" ] && [ "${1##*/}" = conda ] || { fail 'Select the conda executable inside a Miniforge, Miniconda or Anaconda base installation.'; return 1; }
  CONDA_TOOL="$1"
- CONDA_BASE=$(cd "$(/usr/bin/dirname "$1")/.." && /bin/pwd -P)
+ CONDA_BASE=$(resolveDirectory "$(/usr/bin/dirname "$1")/..") || return 1
  # Administrator-managed base is required before executing it with authority.
  secureDir "$CONDA_BASE"
  secureDir "$CONDA_BASE/bin"
@@ -88,11 +101,11 @@ checkNotSelected() {
 }
 validateEnvironment() {
  validPath "$1"
- PREFIX=$(cd "$1" && /bin/pwd -P)
+ PREFIX=$(resolveDirectory "$1") || return 1
  validPath "$PREFIX"
  [ "$PREFIX" != / ] && [ -f "$PREFIX/conda-meta/history" ] &&
  [ -x "$PREFIX/bin/R" ] && [ -f "$PREFIX/lib/R/lib/libR.dylib" ] ||
-  { fail 'Choose a Conda environment containing r-base for macOS arm64.'; return 1; }
+  { fail "Choose the environment folder containing conda-meta/history and bin/R (for example, /opt/conda/envs/shared-r), not the parent envs folder: $PREFIX"; return 1; }
  secureAncestry "$PREFIX"
  secureDir "$PREFIX/bin"
  secureDir "$PREFIX/lib"

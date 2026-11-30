@@ -81,6 +81,49 @@ selectEnvironment "$PREFIX"
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("different environment", result.stderr)
 
+    def test_directory_resolution_handles_symlinks_and_missing_volumes(self):
+        alias = self.directory / "linked"
+        alias.symlink_to(self.prefix, target_is_directory=True)
+        result = self.shell("resolveDirectory " + shlex.quote(str(alias)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(self.prefix.resolve()))
+        missing = self.directory / "unmounted"
+        result = self.shell("resolveDirectory " + shlex.quote(str(missing)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(str(missing), result.stderr)
+        self.assertIn("volume is mounted", result.stderr)
+        self.assertNotIn("Directory access denied:", result.stderr)
+
+    def test_denied_directory_guides_access_without_changing_selection(self):
+        # Simulate macOS denying getcwd on an external volume. Only replace
+        # pwd in the copied fixture; do not change real privacy permissions.
+        helper = self.directory / "rstudio-server-conda"
+        pwd = self.directory / "pwd-denied"
+        pwd.write_text("#!/bin/bash\necho 'pwd: .: Operation not permitted' >&2\nexit 1\n")
+        pwd.chmod(0o755)
+        source = HELPER.read_text()
+        start = source.index("resolveDirectory()")
+        helper.write_text(source[:start] + source[start:].replace("/bin/pwd -P", shlex.quote(str(pwd))))
+        config = self.config / "rserver.conf"
+        config.write_text("www-port=8787\n")
+        selection = self.config / "shared-conda-prefix"
+        selection.write_text("/previous/environment\n")
+        result = subprocess.run(["/bin/bash"], text=True, capture_output=True, input=
+            "source " + shlex.quote(str(helper)) + "\nCONFIG_DIR=" + shlex.quote(str(self.config)) +
+            '\ncheckStopped() { :; }\nselectEnvironment ' + shlex.quote(str(self.prefix)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Directory access denied: " + str(self.prefix), result.stderr)
+        self.assertIn("Disk Access Help", result.stderr)
+        self.assertNotIn("pwd: .:", result.stderr)
+        self.assertEqual(config.read_text(), "www-port=8787\n")
+        self.assertEqual(selection.read_text(), "/previous/environment\n")
+        self.assertFalse((self.config / ".shared-conda-original").exists())
+
+    def test_parent_envs_folder_is_rejected_with_specific_guidance(self):
+        result = self.shell("validateEnvironment " + shlex.quote(str(self.directory)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not the parent envs folder", result.stderr)
+
     def test_user_owned_r_cannot_be_selected_for_privileged_discovery(self):
         result = self.shell("secureDir " + shlex.quote(str(self.prefix)))
         self.assertNotEqual(result.returncode, 0)

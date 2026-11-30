@@ -254,6 +254,24 @@ before Conda removes the environment. Only environments created by the manager
 can be modified or removed through these controls. Existing external environments
 can be selected; their Conda packages remain managed by their administrator.
 
+For an environment on an external disk, select the actual environment directory
+(for example, /Volumes/External/conda/envs/shared-r), rather than its parent envs
+directory. If macOS denies disk access, Manager opens **Disk Access Help…**.
+Use **Choose Folder…** to select the environment in the macOS file picker and
+respond to any system access prompt. **Open Privacy Settings** opens Files and
+Folders, where you can enable Removable Volumes for RStudioServer if listed.
+Then retry, restarting the app if macOS requests it. This help is also available
+at the bottom of the R Environment window.
+
+The administrator shell can have a separate macOS privacy identity, so choosing
+a folder or granting Manager access does not guarantee administrator operations
+can access that disk. **Copy Command & Open Terminal** copies the exact requested
+operation without running it; paste it in Terminal and allow Terminal disk access
+if macOS prompts. Server sessions need their own disk access as well. These grants
+do not alter ownership: selecting a personal, user-writable Conda installation
+still fails the administrator-controlled environment checks. Prefer a dedicated
+administrator-managed Conda base and shared environment on the startup disk.
+
 The manager requests administrator authorization and keeps its window responsive
 while Conda solves/downloads packages. Conda operations use a clean environment,
 conda-forge and the classic solver, without loading the invoking user's Conda
