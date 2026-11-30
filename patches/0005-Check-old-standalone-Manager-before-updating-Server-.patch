@@ -1,7 +1,7 @@
 From 3d97b125f0ed68148710457a8d90d3b56c84a589 Mon Sep 17 00:00:00 2001
 From: Xiang Xiao <baron@XiangdeMBP.bulan>
 Date: Mon, 30 Nov 2026 15:15:23 +0800
-Subject: [PATCH 5/7] Check old standalone Manager before updating Server Base
+Subject: [PATCH 5/8] Check old standalone Manager before updating Server Base
 
 ---
  package/osx-server/scripts/preinstall | 3 +++

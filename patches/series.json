@@ -5,36 +5,40 @@
     11
   ],
   "tested_release": "v2026.11.0+203",
-  "revision": 10,
+  "revision": 11,
   "base_commit": "187ef1689bea1e8a4724e478a23ad8d390678d0f",
   "patches": [
     {
       "file": "0001-Default-macOS-dependencies-to-the-native-architectur.patch",
-      "sha256": "7f730e6e640eaaa74390ca36636b9755886ebb6c67cb228e4653767aca0c045c"
+      "sha256": "04d95ea9c968144b43ec1c8e51663fcf00f1feea4ae04e0cea5b1b55dba2c721"
     },
     {
       "file": "0002-Authenticate-macOS-Server-users-through-Open-Directo.patch",
-      "sha256": "c21e69dcdca37b13d0564f8eed7e7d1617252695aae97db7c0fcefd854bf9851"
+      "sha256": "51a3fe22e6ada9732e938f7e24dbce15fd47399babfe42ca6ef1ee06672ea746"
     },
     {
       "file": "0003-Package-an-independent-macOS-Server-Base-with-a-stab.patch",
-      "sha256": "a08097585abcfbcd0f3cc5d220011dcd7feb6b17c466d7568ebbd9e77195710a"
+      "sha256": "6c3822efce0c1073c96e640257bff8ca2d998ff8d5dee6adcfac3c534f60bcae"
     },
     {
       "file": "0004-Launch-the-independently-updated-Manager-from-one-vi.patch",
-      "sha256": "474759c043882ebcf6b044ab709cc21d992f85caf59f324ea505bf665f1006dc"
+      "sha256": "bd26f6b53710bde9e0320aefa1d0e5544bb472edadc089211ca0a6217d181768"
     },
     {
       "file": "0005-Check-old-standalone-Manager-before-updating-Server-.patch",
-      "sha256": "80374d33adfc12fc720a69d270f840ca6ea51a445f33b884d53b6e54894596e6"
+      "sha256": "e4a05002acec7ff46fcd93435f79e7d7613138e1228023aac9ad2c3d8213bf0e"
     },
     {
       "file": "0006-Show-service-status-and-command-help-when-Manager-is.patch",
-      "sha256": "cd88817292f94dad5b477ea16681e227fd4353d173a1502726991948ece9deb9"
+      "sha256": "1229dd739da2c3e18d0fd6273a7590b8f9048ef07630d574ca7b6e81de03ee0d"
     },
     {
       "file": "0007-Remove-installed-Manager-files-during-full-Server-un.patch",
-      "sha256": "90cd735364b8b28021f8834757a170424537b7440fda54f18f769f52b627a5ea"
+      "sha256": "57051f8075eca69ce03c57c92d59405fe7abbe2c1e3427b3e8298230857cca83"
+    },
+    {
+      "file": "0008-Request-external-Conda-disk-access-from-the-foregrou.patch",
+      "sha256": "bd7bf35f9ae4328d048cdd383df1f3b861c26ba90136a0623aa0316c113d6ffe"
     }
   ]
 }
