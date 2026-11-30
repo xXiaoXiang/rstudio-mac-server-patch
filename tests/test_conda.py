@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -109,9 +110,17 @@ main remove /opt/conda/bin/conda shared-r --confirm-delete
 
     def test_wrapper_passes_shared_defaults_and_preserves_arguments(self):
         prefix = self.prefix
-        for name in ("bin", "conda-meta", "lib/R/rstudio-library"):
+        for name in ("bin", "conda-meta", "lib/R/rstudio-library", "lib/R/lib"):
             (prefix / name).mkdir(parents=True, exist_ok=True)
         (prefix / "conda-meta/history").touch()
+        if sys.platform == "darwin":
+            # A non-platform shell can honor DYLD_INSERT_LIBRARIES, unlike a
+            # SIP-protected shell. Supply a real, harmless dylib in the fixture
+            # so both interpreter configurations exercise the same wrapper.
+            subprocess.run(["/usr/bin/clang", "-dynamiclib", "-x", "c", "-",
+                            "-o", str(prefix / "lib/R/lib/libR.dylib")],
+                           input="int rstudio_conda_fixture(void) { return 0; }\n",
+                           text=True, capture_output=True, check=True)
         for name in ("R", "python"):
             path = prefix / "bin" / name
             path.write_text("#!/bin/sh\nexit 0\n")
