@@ -29,9 +29,7 @@ release signal; this does not independently check the Posit download website.
 
 It uses GitHub's standard `macos-26` **arm64** runner, installs the dependencies
 pinned by the selected source release, and reuses a cached native dependency
-snapshot when the release and dependency hashes match. The cache key includes
-`macos-26-arm64-v2`; macOS 15 caches are never restored, so the first build on
-macOS 26 installs dependencies fresh and saves a new snapshot. Each GitHub Release has
+snapshot when the release and dependency hashes match. Each GitHub Release has
 one uploaded asset: RStudioServer-<version>-arm64.pkg (for example,
 RStudioServer-2026.11.0-203-arm64.pkg). Release tags use the upstream version,
 such as v2026.11.0+203, without a macOS patch suffix.
@@ -62,9 +60,7 @@ three optional PAM/account/service developer scripts are not run by CI.
 
 To start a specific build, open **Actions → Build and publish macOS Server → Run
 workflow**, enter `v2026.11.0+203`, and choose whether to publish. Leaving the tag
-blank processes pending versions. Enable **Rebuild supported releases** to rebuild
-published versions as well (up to four per run); an explicit tag limits that
-rebuild to the selected version. Unpublished test builds remain available as
+blank processes pending versions. Unpublished test builds remain available as
 Actions artifacts for 90 days. GitHub can disable schedules on inactive public
 repositories; check the Actions page if scheduled runs stop.
 

@@ -87,7 +87,7 @@ def gh_pages(endpoint):
     return [item for page in json.loads(output) for item in page]
 
 
-def plan(tags, existing, revision, minimum, requested="", limit=4, rebuild_all=False):
+def plan(tags, existing, revision, minimum, requested="", limit=4):
     candidates = []
     for entry in tags:
         try:
@@ -114,7 +114,7 @@ def plan(tags, existing, revision, minimum, requested="", limit=4, rebuild_all=F
     results = []
     for release in candidates:
         item = release.item(revision)
-        if requested or rebuild_all or item["release_tag"] not in published:
+        if requested or item["release_tag"] not in published:
             item["make_latest"] = release.parts == newest
             results.append(item)
     return results[:limit]
@@ -128,8 +128,7 @@ def plan_command(args):
             gh_pages("repos/rstudio/rstudio/tags?per_page=100"))
     existing = (json.loads(args.releases_json.read_text()) if args.releases_json else
                 gh_pages("repos/" + args.repository + "/releases?per_page=100"))
-    selected = plan(tags, existing, data["revision"], data["minimum_release"], args.tag,
-                    rebuild_all=args.rebuild_all)
+    selected = plan(tags, existing, data["revision"], data["minimum_release"], args.tag)
     matrix = json.dumps({"include": selected}, separators=(",", ":"))
     print(matrix)
     if os.environ.get("GITHUB_OUTPUT"):
@@ -281,8 +280,6 @@ def main():
     select = commands.add_parser("plan")
     select.add_argument("--repository", required=True)
     select.add_argument("--tag", default="")
-    select.add_argument("--rebuild-all", action="store_true",
-                        help="Rebuild supported release tags even when already published")
     select.add_argument("--tags-json", type=Path)
     select.add_argument("--releases-json", type=Path)
     select.set_defaults(run=plan_command)
