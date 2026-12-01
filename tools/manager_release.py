@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 from urllib.parse import quote
@@ -116,6 +117,8 @@ def make_plan(records, tag, commit, refresh=False):
     base_marker = "<!-- manager-base-sha256: " + base_assets[0]["digest"] + " -->"
     if refresh and current and base_marker in current.get("body", "") and any(
             item["name"] == names[1] and HASH.fullmatch(item.get("digest") or "")
+            for item in current.get("assets", [])) and any(
+            item["name"] == base_assets[0]["name"] and item.get("digest") == base_assets[0]["digest"]
             for item in current.get("assets", [])):
         return None
     newest = latest_manager(records)
@@ -265,6 +268,11 @@ def record_command(args):
     names = [plan["manager_package"], plan["full_package"]]
     if not all((args.output / name).is_file() for name in names):
         raise ValueError("Both completed installer variants are required")
+    # Publish the exact verified Base beside the two Manager variants. Never
+    # unpack or rebuild it when assembling a Manager release.
+    package = base_package(plan["base_tag"])
+    shutil.copyfile(args.base / package, args.output / package)
+    names.insert(0, package)
     source_name = "RStudioServerManager-" + plan["manager_version"] + "-source.tar.gz"
     run(["git", "-C", str(ROOT), "archive", "--format=tar.gz", "--prefix=rstudio-server-manager/",
          "--output=" + str((args.output / source_name).resolve()), "HEAD"])
@@ -276,15 +284,20 @@ def record_command(args):
               "app_signing": "ad hoc", "package_signing": "unsigned"}
     (args.output / "PROVENANCE.json").write_text(json.dumps(record, indent=2) + "\n")
     notes = ("RStudio Server Manager " + plan["manager_version"] + " for macOS arm64.\n\n"
-             "Choose one installer:\n\n"
-             "- **" + names[0] + "**: only the Manager and its administration helpers. "
+             "All three installers are available together; choose the component you need:\n\n"
+             "- **" + names[0] + "**: Server Base only, without the Manager. "
+             "Quit Server R sessions before updating Base.\n"
+             "- **" + names[1] + "**: only the Manager and its administration helpers. "
              "Quit the Manager before updating; existing Server sessions can keep running. "
              "Requires an installed Server Base (legacy RStudioServer.app is also supported) to run the Server.\n"
-             "- **" + names[1] + "**: the same Manager plus the latest published Server Base, "
+             "- **" + names[2] + "**: the same Manager plus the latest published Server Base, "
              + plan["base_tag"] + ". Quit all Server R sessions before installing the full package.\n\n"
              "The base installer prepares authentication/configuration and enables startup on first install. "
              "Approve background activity in System Settings > Login Items if macOS requests it. "
              "R is installed separately. Existing settings and user homes are preserved.\n\n"
+             "For R environment switching, enable RStudioServer.app in System Settings > "
+             "Privacy & Security > Full Disk Access, then restart Manager and Server. "
+             "The app provides a shortcut to that settings page; macOS requires manual approval.\n\n"
              "Community port; apps are ad hoc signed and PKGs are unsigned. Developer ID signing and "
              "Apple notarization are not configured.\n\n"
              "[Matching Server Base and full Server source](https://github.com/" + args.repository
@@ -302,7 +315,7 @@ def publish_command(args):
     plan = json.loads(args.plan.read_text())
     tag = plan["manager_tag"]
     manager_version(tag)
-    expected = {*package_names(tag, plan["base_tag"]), "RStudioServerManager-" + plan["manager_version"]
+    expected = {base_package(plan["base_tag"]), *package_names(tag, plan["base_tag"]), "RStudioServerManager-" + plan["manager_version"]
                 + "-source.tar.gz", "PROVENANCE.json", "RELEASE-NOTES.md"}
     sums = read_sums(args.output / "SHA256SUMS")
     if set(sums) != expected:
@@ -315,6 +328,11 @@ def publish_command(args):
     if (record.get("component") != "manager" or record.get("manager_tag") != tag
             or record.get("manager_commit") != plan["manager_commit"] or record.get("base_tag") != plan["base_tag"]):
         raise ValueError("Manager release provenance mismatch")
+    package = base_package(plan["base_tag"])
+    base_digest = "sha256:" + digest(args.output / package)
+    if (base_digest != plan["base_assets"][0]["digest"]
+            or record.get("base_provenance", {}).get("package_sha256") != base_digest.removeprefix("sha256:")):
+        raise ValueError("Standalone Base does not match the composed release provenance")
     # Create/verify the source tag before publishing; never move an existing Manager tag.
     endpoint = "repos/" + args.repository
     reference = endpoint + "/git/ref/tags/" + quote(tag, safe="")
@@ -343,13 +361,15 @@ def publish_command(args):
     for name in all_names:
         if asset(uploaded, name)["digest"] != "sha256:" + digest(args.output / name):
             raise ValueError("Uploaded Manager asset digest mismatch: " + name)
-    # A new base refreshes only the full variant; retain exactly the two current PKGs.
+    # Remove obsolete Base/Full packages only after all current assets verify.
     full_pattern = re.compile(r"RStudioServer-[0-9.-]+-Manager-" + re.escape(plan["manager_version"]) + r"-arm64\.pkg\Z")
+    base_pattern = re.compile(r"RStudioServerBase-[0-9.-]+-arm64\.pkg\Z")
     for item in uploaded["assets"]:
-        if full_pattern.fullmatch(item["name"]) and item["name"] != plan["full_package"]:
+        if ((full_pattern.fullmatch(item["name"]) and item["name"] != plan["full_package"])
+                or (base_pattern.fullmatch(item["name"]) and item["name"] != package)):
             run(["gh", "api", "--method", "DELETE", endpoint + "/releases/assets/" + str(item["id"])])
     run(["gh", "release", "edit", tag, "--repo", args.repository,
-         "--title", "RStudio Server Manager " + plan["manager_version"],
+         "--title", "RStudio Server " + plan["base_tag"].removeprefix("server-v") + " · Manager " + plan["manager_version"],
          "--notes-file", str(args.output / "RELEASE-NOTES.md"), "--draft=false",
          "--latest=" + str(plan["make_latest"]).lower()])
 

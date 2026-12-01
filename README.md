@@ -56,7 +56,7 @@ Native dependency caches retain the existing release/dependency keys.
 
 **Build and publish macOS Manager** runs when a `manager-vX.Y.Z` tag is pushed.
 Set `manager/VERSION` to the same version before tagging. Each release includes
-both Manager-only and Full PKGs, matching Manager source, checksums and provenance.
+Base, Manager-only and Full PKGs together, matching Manager source, checksums and provenance.
 The workflow downloads the newest published Base and verifies its GitHub asset
 digests, checksums, architecture and provenance before composing the Full PKG.
 It never installs Server build dependencies or compiles RStudio.
@@ -65,7 +65,7 @@ After a successful Base workflow, the Manager workflow refreshes the latest
 published Manager's Full variant if a newer Base exists. It reuses the exact
 published Manager PKG, including its signature; no Manager rebuild is needed. Its Manager source tag
 stays fixed; obsolete Full PKG assets are removed only after the new assets pass
-verification. The latest Manager release retains two current PKG choices. Checks
+verification. The latest Manager release retains three current PKG choices. Checks
 with no new Base, and Base runs before the first Manager release, skip this work.
 
 Manual Manager dispatch defaults to **publish=false** for build artifacts only.

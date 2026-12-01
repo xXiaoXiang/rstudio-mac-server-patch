@@ -62,7 +62,8 @@ it does not unpack/rewrite the Server app or compile Server again.
    `python3 -m unittest discover -s tests -v`. CI additionally checks release logic
    on Linux; macOS checks compile/package the actual app and exercise its helpers.
 3. Commit/push `main`, then push the matching `manager-vX.Y.Z` tag. This builds and
-   publishes Manager-only and Full installers. The first Manager release requires
+   publishes Base, Manager-only and Full installers together. The standalone Base is copied
+   unchanged from the verified Base release; Server is not recompiled for this step. The first Manager release requires
    a published `server-v*` Base with provenance and checksums.
 
 The Full variant uses the numerically newest stable Base. A missing or incomplete

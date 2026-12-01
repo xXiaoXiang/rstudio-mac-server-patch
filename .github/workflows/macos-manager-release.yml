@@ -10,7 +10,7 @@ on:
         type: string
         required: false
       publish:
-        description: 'Publish both installer variants'
+        description: 'Publish Base, Manager-only and Full installers'
         type: boolean
         default: false
   workflow_run:
@@ -121,7 +121,7 @@ jobs:
         with:
           name: manager-installers
           path: dist
-      - name: Verify and publish both installer variants
+      - name: Verify and publish all three installers
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_REPOSITORY: ${{ github.repository }}

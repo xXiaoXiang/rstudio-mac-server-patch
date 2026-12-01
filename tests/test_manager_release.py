@@ -56,6 +56,7 @@ class PlanningTests(unittest.TestCase):
         current = {"tag_name": tag, "body": "<!-- rstudio-manager: 1 -->\n<!-- manager-base-sha256: sha256:" + "1" * 64 + " -->", "assets": [
             {"id": 10 + index, "name": name, "digest": "sha256:" + "1" * 64}
             for index, name in enumerate(release.package_names(tag, "server-v2026.11.1+204"))]}
+        current["assets"].append(base_record()["assets"][0])
         self.assertIsNone(release.make_plan([base_record(), current], tag, "abc", refresh=True))
         changed = release.make_plan([base_record("server-v2027.01.0+1"), current], tag, "abc", refresh=True)
         self.assertEqual(changed["manager_tag"], tag)
@@ -132,13 +133,44 @@ class ArtifactTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.read_sums(path)
 
+    def test_record_includes_exact_verified_base_and_three_package_checksums(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base, output = root / "base", root / "output"
+            base.mkdir()
+            output.mkdir()
+            plan = self.fixture(base)
+            plan_file = root / "plan.json"
+            plan_file.write_text(json.dumps(plan))
+            for name in (plan["manager_package"], plan["full_package"]):
+                (output / name).write_bytes(b"completed installer")
+            def archive(command):
+                target = next(arg.removeprefix("--output=") for arg in command if arg.startswith("--output="))
+                Path(target).write_bytes(b"matching manager source")
+            with patch.object(release.subprocess, "check_output", side_effect=["abc\n", ""]), \
+                 patch.object(release, "run", side_effect=archive):
+                release.record_command(SimpleNamespace(plan=plan_file, base=base, output=output,
+                                                       repository="example/repo"))
+            names = {release.base_package(plan["base_tag"]), plan["manager_package"], plan["full_package"]}
+            sums = release.read_sums(output / "SHA256SUMS")
+            self.assertEqual({name for name in sums if name.endswith(".pkg")}, names)
+            for name in names:
+                self.assertEqual(sums[name], release.digest(output / name))
+            self.assertEqual((output / release.base_package(plan["base_tag"])).read_bytes(), b"server component")
+            notes = (output / "RELEASE-NOTES.md").read_text()
+            for name in names:
+                self.assertIn(name, notes)
+
     def publishing_fixture(self, directory):
         plan = release.make_plan([base_record()], "manager-v1.0.0", "abc")
-        names = [plan["manager_package"], plan["full_package"], "RStudioServerManager-1.0.0-source.tar.gz", "RELEASE-NOTES.md"]
+        names = [release.base_package(plan["base_tag"]), plan["manager_package"], plan["full_package"],
+                 "RStudioServerManager-1.0.0-source.tar.gz", "RELEASE-NOTES.md"]
         for name in names:
             (directory / name).write_bytes(b"completed artifact")
         (directory / "PROVENANCE.json").write_text(json.dumps({"component": "manager", "manager_tag": plan["manager_tag"],
-                  "manager_commit": "abc", "base_tag": plan["base_tag"]}))
+                  "manager_commit": "abc", "base_tag": plan["base_tag"],
+                  "base_provenance": {"package_sha256": release.digest(directory / names[0])}}))
+        plan["base_assets"][0]["digest"] = "sha256:" + release.digest(directory / names[0])
         names.append("PROVENANCE.json")
         (directory / "SHA256SUMS").write_text("".join(release.digest(directory / name) + "  " + name + "\n" for name in names))
         plan_file = directory / "plan.json"
@@ -156,7 +188,7 @@ class ArtifactTests(unittest.TestCase):
                  patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
                 release.publish_command(args)
                 calls = [call.args[0] for call in run.call_args_list]
-            self.assertEqual(len([call for call in calls if call[:3] == ["gh", "release", "upload"]]), 6)
+            self.assertEqual(len([call for call in calls if call[:3] == ["gh", "release", "upload"]]), 7)
             self.assertEqual(calls[-2], ["gh", "api", "--method", "DELETE", "repos/example/repo/releases/assets/99"])
             self.assertEqual(calls[-1][:3], ["gh", "release", "edit"])
 
@@ -169,7 +201,23 @@ class ArtifactTests(unittest.TestCase):
                  patch.object(release.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
                  self.assertRaisesRegex(ValueError, "digest mismatch"):
                 release.publish_command(args)
-            self.assertEqual(len(run.call_args_list), 6)
+            self.assertEqual(len(run.call_args_list), 7)
+
+    def test_standalone_base_must_match_verified_composition_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            plan, args, _ = self.publishing_fixture(Path(temp))
+            plan["base_assets"][0]["digest"] = "sha256:" + "0" * 64
+            args.plan.write_text(json.dumps(plan))
+            with patch.object(release, "run") as run, self.assertRaisesRegex(ValueError, "Standalone Base"):
+                release.publish_command(args)
+            run.assert_not_called()
+
+    def test_refresh_adds_base_if_existing_release_only_has_manager_variants(self):
+        tag = "manager-v1.0.0"
+        current = {"tag_name": tag, "body": "<!-- rstudio-manager: 1 -->\n<!-- manager-base-sha256: sha256:" + "1" * 64 + " -->",
+                   "assets": [{"id": 20 + i, "name": name, "digest": "sha256:" + "1" * 64}
+                              for i, name in enumerate(release.package_names(tag, "server-v2026.11.1+204"))]}
+        self.assertIsNotNone(release.make_plan([base_record(), current], tag, "abc", refresh=True))
 
     def test_existing_manager_source_tag_is_never_rewritten(self):
         with tempfile.TemporaryDirectory() as temp:
