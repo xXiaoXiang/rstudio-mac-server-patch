@@ -10,24 +10,15 @@ PREFIX_FILE=/etc/rstudio/shared-conda-prefix
  echo 'The shared Conda selection is missing. Ask the administrator to reapply R Environment settings.' >&2; exit 1
 }
 IFS= read -r CONDA_PREFIX < "$PREFIX_FILE"
-[ -x "$CONDA_PREFIX/bin/R" ] && [ -f "$CONDA_PREFIX/conda-meta/history" ] &&
- [ -d "$CONDA_PREFIX/lib/R/rstudio-library" ] || {
- echo 'The selected shared Conda environment is unavailable. Mount its volume or choose another R environment.' >&2; exit 1
+[ -x "$CONDA_PREFIX/bin/R" ] && [ -f "$CONDA_PREFIX/conda-meta/history" ] || {
+ echo 'The selected Conda R environment is unavailable. Mount its volume or choose another R environment.' >&2; exit 1
 }
 export CONDA_PREFIX
 export CONDA_DEFAULT_ENV="${CONDA_PREFIX##*/}"
 export CONDA_SHLVL=1
 export PATH="$CONDA_PREFIX/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
-shared_args=()
-SHARED_LIBRARY="$CONDA_PREFIX/lib/R/rstudio-library"
-# Both membership and an explicit library ACL are required. Otherwise preserve
-# the user's ordinary library defaults; selecting R never grants group access.
-if /usr/sbin/dseditgroup -o checkmember -m "$(/usr/bin/id -un)" rstudio >/dev/null 2>&1 &&
-   [ -w "$SHARED_LIBRARY" ]; then
- export R_LIBS_USER="$SHARED_LIBRARY"
- export R_LIBS="$R_LIBS_USER"
- shared_args=("--r-libs-user=$R_LIBS_USER")
-fi
+# Leave R_LIBS_USER and R_LIBS untouched. RStudio/R chooses the environment
+# library when writable and otherwise uses the user's normal library.
 # SIP may remove DYLD variables when launching a system shell. Restore them
 # here, after the UID switch and immediately before exec of the real rsession.
 export DYLD_FALLBACK_LIBRARY_PATH="$CONDA_PREFIX/lib/R/lib:$CONDA_PREFIX/lib:/usr/local/lib:/usr/lib"
@@ -37,4 +28,4 @@ if [ -x "$CONDA_PREFIX/bin/python" ]; then
 fi
 # Never source activation hooks or user shell profiles as the server/root.
 # exec preserves the PID tracked by rserver. R startup files remain user-owned.
-exec "$SERVER_BIN/rsession" "$@" "${shared_args[@]}"
+exec "$SERVER_BIN/rsession" "$@"

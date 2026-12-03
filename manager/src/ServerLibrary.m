@@ -34,7 +34,7 @@ NSString *RStudioSharedLibraryCommands(NSString *source, NSString *operation,
           [value.pathComponents containsObject:@".."] || [value.pathComponents containsObject:@"."])
          problem = @"Enter an absolute Conda environment path without control characters, . or ...";
       else
-         library = [value stringByAppendingPathComponent:@"lib/R/rstudio-library"];
+         library = [value stringByAppendingPathComponent:@"lib/R/library"];
    }
    else if (needsLibrary)
       problem = @"Choose Homebrew or Conda.";
@@ -82,7 +82,7 @@ NSString *RStudioSharedLibraryCommands(NSString *source, NSString *operation,
           ".libPaths()\n\n"
           "# Install to the shared library explicitly:\n"
           "install.packages(\"PACKAGE_NAME\", lib = shared)\n\n"
-          "# To choose shared installs by default in future Homebrew R sessions,\n"
+          "# To choose shared installs by default in future sessions,\n"
           "# put the guarded .libPaths() block above in your own ~/.Rprofile.\n"
           "# User/project profiles and renv can choose other library paths.\n", rPath];
    }
@@ -106,104 +106,6 @@ NSString *RStudioSharedLibraryCommands(NSString *source, NSString *operation,
        shellQuote(library), grant ? @"+a" : @"-a", shellQuote(directoryACL),
        grant ? @"+a" : @"-a", shellQuote(fileACL),
        grant
-          ? @"# Directory ACLs are inherited by new packages, including when umask is 077.\n# Granting access does not change Homebrew R's default .libPaths() order.\n# Conda sessions use the shared default only for writable rstudio group members.\n"
+          ? @"# Directory ACLs are inherited by new packages, including when umask is 077.\n# RStudio leaves R_LIBS_USER unset; R chooses its default library.\n# R uses this library when writable, otherwise its home library.\n"
           : @"# This removes the listed rstudio group grants, including inherited entries.\n# Existing ownership and other ACLs are preserved. Package owners may still\n# modify their own files. Missing entries may produce a 'not found' message.\n"];
 }
-
-@interface ServerLibraryController ()
-@property(strong) NSPopUpButton *source;
-@property(strong) NSPopUpButton *operation;
-@property(strong) NSTextField *username;
-@property(strong) NSTextField *value;
-@property(strong) NSTextField *valueLabel;
-@property(strong) NSTextView *commands;
-@end
-
-@implementation ServerLibraryController
-- (instancetype)initWithUsername:(NSString *)username
-{
-   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 780, 690)
-      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-      backing:NSBackingStoreBuffered defer:NO];
-   self = [super initWithWindow:window];
-   if (!self) return nil;
-   window.title = @"Shared R Library Help";
-   [window center];
-   NSView *view = window.contentView;
-   NSTextField *info = [NSTextField wrappingLabelWithString:
-      @"Sharing is optional. These commands create an rstudio supplementary group and grant access to a package-library folder. Run only the commands you choose in your own Terminal. R binaries, Conda packages, primary groups and private homes remain administrator-managed."];
-   info.frame = NSMakeRect(24, 593, 730, 75);
-   [view addSubview:info];
-   self.source = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(20, 551, 350, 30) pullsDown:NO];
-   [self.source addItemsWithTitles:@[@"Homebrew R site library", @"Conda R shared package library"]];
-   self.source.target = self;
-   self.source.action = @selector(changeSource:);
-   [view addSubview:self.source];
-   self.operation = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(390, 551, 365, 30) pullsDown:NO];
-   [self.operation addItemsWithTitles:@[@"Create Sharing Group", @"Add User to Group", @"Remove User from Group",
-                                      @"Grant Library Access", @"Remove Group ACL", @"R Library Usage"]];
-   self.operation.target = self;
-   self.operation.action = @selector(updateCommands:);
-   [view addSubview:self.operation];
-   NSTextField *account = [NSTextField labelWithString:@"Account name"];
-   account.frame = NSMakeRect(24, 513, 160, 22);
-   [view addSubview:account];
-   self.username = [[NSTextField alloc] initWithFrame:NSMakeRect(190, 510, 560, 27)];
-   self.username.stringValue = username ?: @"rstudio_alice";
-   self.username.delegate = self;
-   [view addSubview:self.username];
-   self.valueLabel = [NSTextField labelWithString:@"R major.minor"];
-   self.valueLabel.frame = NSMakeRect(24, 473, 160, 22);
-   [view addSubview:self.valueLabel];
-   self.value = [[NSTextField alloc] initWithFrame:NSMakeRect(190, 470, 560, 27)];
-   self.value.delegate = self;
-   [view addSubview:self.value];
-   NSTextField *explanation = [NSTextField wrappingLabelWithString:
-      @"Library write permission and the default installation path are separate. Homebrew uses site-library; Conda uses lib/R/rstudio-library. Never grant write access to the whole Homebrew/Conda installation or R's base library. Group changes require a new R session."];
-   explanation.frame = NSMakeRect(24, 392, 730, 66);
-   [view addSubview:explanation];
-   NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 69, 730, 310)];
-   scroll.hasVerticalScroller = YES;
-   scroll.hasHorizontalScroller = YES;
-   scroll.borderType = NSBezelBorder;
-   self.commands = [[NSTextView alloc] initWithFrame:scroll.bounds];
-   self.commands.editable = NO;
-   self.commands.richText = NO;
-   self.commands.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
-   self.commands.autoresizingMask = NSViewWidthSizable;
-   scroll.documentView = self.commands;
-   [view addSubview:scroll];
-   NSButton *copy = [NSButton buttonWithTitle:@"Copy Commands" target:self action:@selector(copyCommands:)];
-   copy.frame = NSMakeRect(530, 21, 225, 32);
-   [view addSubview:copy];
-   [self changeSource:nil];
-   return self;
-}
-- (void)changeSource:(id)sender
-{
-   BOOL conda = self.source.indexOfSelectedItem == 1;
-   self.valueLabel.stringValue = conda ? @"Environment folder" : @"R major.minor";
-   NSString *prefix = [NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix"
-      encoding:NSUTF8StringEncoding error:nil];
-   prefix = [prefix stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-   self.value.stringValue = conda ? (prefix.length ? prefix : @"/Library/RStudioServer/conda-envs/shared-r") : @"4.6";
-   [self updateCommands:nil];
-}
-- (void)controlTextDidChange:(NSNotification *)notification { [self updateCommands:nil]; }
-- (void)updateCommands:(id)sender
-{
-   NSArray *operations = @[@"create-group", @"add-user", @"remove-user", @"grant", @"revoke", @"r-example"];
-   NSString *error = nil;
-   self.commands.string = RStudioSharedLibraryCommands(
-      self.source.indexOfSelectedItem == 1 ? @"conda" : @"homebrew",
-      operations[self.operation.indexOfSelectedItem], self.username.stringValue,
-      self.value.stringValue, &error) ?: error;
-   self.username.enabled = self.operation.indexOfSelectedItem == 1 || self.operation.indexOfSelectedItem == 2;
-   self.value.enabled = self.operation.indexOfSelectedItem >= 3;
-}
-- (void)copyCommands:(id)sender
-{
-   [NSPasteboard.generalPasteboard clearContents];
-   [NSPasteboard.generalPasteboard setString:self.commands.string forType:NSPasteboardTypeString];
-}
-@end

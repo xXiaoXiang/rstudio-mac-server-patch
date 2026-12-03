@@ -66,6 +66,17 @@ class AdministrationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("root-owned", result.stderr)
 
+    def test_external_home_skips_local_owner_checks(self):
+        mount = self.directory / "nas-home"
+        mount.mkdir()
+        result = self.shell("VOLUMES_ROOT=" + shlex.quote(str(self.directory)) + "\n" + '''
+externalVolumeMounted() { [ "$1" = "''' + str(mount) + '''" ]; }
+secureDirectory() { echo "unexpected local ownership check: $1" >&2; return 1; }
+validateHome ''' + shlex.quote(str(mount / "test1")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((mount / "test1").exists())
+        self.assertFalse((mount / "test1").exists())
+
     def test_retired_uid_is_not_reused(self):
         state = self.directory / "state"
         state.mkdir()

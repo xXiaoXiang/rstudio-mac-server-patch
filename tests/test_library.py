@@ -38,8 +38,7 @@ class SharedLibraryCommandsTests(unittest.TestCase):
         self.assertIn("group:rstudio allow", result.stdout)
         self.assertIn("find -P", result.stdout)
         conda = self.commands("conda", "grant", value="/Library/Conda R/shared-r")
-        self.assertIn("/Library/Conda R/shared-r/lib/R/rstudio-library", conda.stdout)
-        self.assertNotIn("/shared-r/lib/R/library", conda.stdout)
+        self.assertIn("/Library/Conda R/shared-r/lib/R/library", conda.stdout)
 
     def test_group_membership_does_not_change_account_identity_or_visibility(self):
         add = self.commands("homebrew", "add-user")
@@ -65,7 +64,7 @@ class SharedLibraryCommandsTests(unittest.TestCase):
             evaluated = subprocess.run(["/bin/bash"], text=True, capture_output=True,
                                        input=assignment + '\nprintf "%s" "$LIB"\n')
             self.assertEqual(evaluated.returncode, 0, evaluated.stderr)
-            self.assertEqual(evaluated.stdout, prefix + "/lib/R/rstudio-library")
+            self.assertEqual(evaluated.stdout, prefix + "/lib/R/library")
             self.assertFalse(sentinel.exists())
 
     def test_invalid_user_version_path_and_operation_are_rejected(self):

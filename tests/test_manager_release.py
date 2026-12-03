@@ -87,6 +87,20 @@ class PlanningTests(unittest.TestCase):
         script = (ROOT / "manager/package/scripts/preinstall").read_text()
         self.assertIn('APP="/Library/Application Support/RStudioServer/Manager"', script)
         self.assertIn('LEGACY="/Applications/RStudioServerManager.app"', script)
+        self.assertIn('pgrep -f -x "$executable"', script)
+        self.assertIn('/bin/kill -TERM $pids', script)
+        self.assertIn('/bin/kill -KILL $pids', script)
+        self.assertIn('stopManager "$APP/RStudioServerManager"', script)
+
+    def test_conda_environment_is_prechecked_by_manager_not_root_helper(self):
+        source = (ROOT / "manager/src/ServerEnvironment.m").read_text()
+        helper = (ROOT / "manager/helpers/rstudio-server-conda").read_text()
+        self.assertIn("validateCondaR(prefix)", source)
+        self.assertIn("candidatePrefixes", source)
+        select_body = helper.split("selectEnvironment() {", 1)[1].split("useSystemR() {", 1)[0]
+        self.assertNotIn("validateEnvironment", select_body)
+        self.assertNotIn("resolveDirectory", select_body)
+        self.assertNotIn("prepareLibrary", select_body)
 
 
 class ArtifactTests(unittest.TestCase):
@@ -140,6 +154,12 @@ class ArtifactTests(unittest.TestCase):
             base.mkdir()
             output.mkdir()
             plan = self.fixture(base)
+            manager_tag = "manager-v" + (ROOT / "manager/VERSION").read_text().strip()
+            manager_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            plan["manager_tag"] = manager_tag
+            plan["manager_version"] = manager_tag.removeprefix("manager-v")
+            plan["manager_commit"] = manager_commit
+            plan["manager_package"], plan["full_package"] = release.package_names(manager_tag, plan["base_tag"])
             plan_file = root / "plan.json"
             plan_file.write_text(json.dumps(plan))
             for name in (plan["manager_package"], plan["full_package"]):
@@ -147,7 +167,7 @@ class ArtifactTests(unittest.TestCase):
             def archive(command):
                 target = next(arg.removeprefix("--output=") for arg in command if arg.startswith("--output="))
                 Path(target).write_bytes(b"matching manager source")
-            with patch.object(release.subprocess, "check_output", side_effect=["abc\n", ""]), \
+            with patch.object(release.subprocess, "check_output", side_effect=[manager_commit + "\n", ""]), \
                  patch.object(release, "run", side_effect=archive):
                 release.record_command(SimpleNamespace(plan=plan_file, base=base, output=output,
                                                        repository="example/repo"))

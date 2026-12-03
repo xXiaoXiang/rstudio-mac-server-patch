@@ -10,13 +10,16 @@ MANAGED_ROOT=/Library/RStudioServer/conda-envs
 SELECTION="$CONFIG_DIR/shared-conda-prefix"
 SNAPSHOT="$CONFIG_DIR/.shared-conda-original"
 SERVICE=system/com.rstudio.launchd.rserver
+SERVER_CONTROL=/Applications/RStudioServer.app/Contents/Resources/app/bin/rstudio-server
+RSESSION_BIN=/Applications/RStudioServer.app/Contents/Resources/app/bin/rsession
 
 fail() { printf '%s\n' "$*" >&2; return 1; }
 requireRoot() { [ "$EUID" -eq 0 ] || fail 'Run this command with administrator privileges.'; }
 validPath() {
- [[ "$1" =~ ^/[A-Za-z0-9_./+-]+$ ]] && [[ "$1" != *'/../'* ]] &&
+ local pathPattern='^/[A-Za-z0-9_./+ -]+$'
+ [[ "$1" =~ $pathPattern ]] && [[ "$1" != *'/../'* ]] &&
  [[ "$1" != */.. ]] && [[ "$1" != *'/./'* ]] && [[ "$1" != */. ]] ||
- fail 'Use an absolute path without whitespace, shell characters, . or ...'
+ fail 'Use an absolute path with letters, numbers, spaces, /, ., _, + or -; omit . and .. components.'
 }
 validName() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]{0,47}$ ]] || fail 'Use an environment name of 1–48 letters, digits, underscores or hyphens, beginning with a letter.'; }
 validSpec() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.=,+*'<>!'-]*$ ]] || fail "Invalid Conda package specification: $1"; }
@@ -34,8 +37,41 @@ Enable RStudioServer.app in System Settings > Privacy & Security > Full Disk Acc
  printf '%s\n' "$resolved"
 }
 checkStopped() {
- if /bin/launchctl print "$SERVICE" >/dev/null 2>&1 || /usr/bin/pgrep -x rsession >/dev/null; then
-  fail 'Quit all RStudio Server R sessions and stop the Server before changing R environments.'
+ if /bin/launchctl print "$SERVICE" >/dev/null 2>&1 || /usr/bin/pgrep -f "$RSESSION_BIN" >/dev/null 2>&1; then
+  fail 'Stop RStudio Server and quit its R sessions before changing this Conda environment.'; return 1
+ fi
+}
+checkNoSessions() {
+ if /usr/bin/pgrep -f "$RSESSION_BIN" >/dev/null 2>&1; then
+  fail 'RStudio Server sessions are still running after stop; refusing to change R.'; return 1
+ fi
+ return 0
+}
+prepareServerForRChange() {
+ # End sessions only after the user has confirmed the interruption.
+ SERVER_WAS_RUNNING=0
+ if /bin/launchctl print "$SERVICE" >/dev/null 2>&1; then
+  SERVER_WAS_RUNNING=1
+  "$SERVER_CONTROL" stop || { fail 'Could not stop RStudio Server; R was not changed.'; return 1; }
+ fi
+ local pids
+ pids=$(/usr/bin/pgrep -f "$RSESSION_BIN" || true)
+ if [ -n "$pids" ]; then
+  /bin/kill -TERM $pids 2>/dev/null || true
+  for ((attempt=0; attempt<25; attempt++)); do
+   /usr/bin/pgrep -f "$RSESSION_BIN" >/dev/null 2>&1 || break
+   /bin/sleep 0.2
+  done
+  pids=$(/usr/bin/pgrep -f "$RSESSION_BIN" || true)
+  [ -z "$pids" ] || /bin/kill -KILL $pids 2>/dev/null || true
+ fi
+ for ((attempt=0; attempt<25; attempt++)); do
+  /usr/bin/pgrep -f "$RSESSION_BIN" >/dev/null 2>&1 || break
+  /bin/sleep 0.2
+ done
+ checkNoSessions || return 1
+ if [ "$SERVER_WAS_RUNNING" -eq 1 ] && /bin/launchctl print "$SERVICE" >/dev/null 2>&1; then
+  fail 'RStudio Server did not stop; refusing to change R.'; return 1
  fi
 }
 secureFile() {
@@ -87,7 +123,8 @@ validateEnvironment() {
  PREFIX=$(resolveDirectory "$1") || return 1
  validPath "$PREFIX"
  [ "$PREFIX" != / ] && [ -f "$PREFIX/conda-meta/history" ] &&
- [ -x "$PREFIX/bin/R" ] && [ -f "$PREFIX/lib/R/lib/libR.dylib" ] ||
+ [ -x "$PREFIX/bin/R" ] && [ -f "$PREFIX/lib/R/lib/libR.dylib" ] &&
+ [ -d "$PREFIX/lib/R/library" ] ||
   { fail "Choose the environment folder containing conda-meta/history and bin/R (for example, /opt/conda/envs/shared-r), not the parent envs folder: $PREFIX"; return 1; }
  /usr/bin/lipo "$PREFIX/lib/R/lib/libR.dylib" -verify_arch arm64 || return 1
  # Confirm that the selected R reports the expected home.
@@ -96,66 +133,132 @@ validateEnvironment() {
   R_ENVIRON_USER=/dev/null R_PROFILE_USER=/dev/null "$PREFIX/bin/R" RHOME)
  [ "$home" = "$PREFIX/lib/R" ] || { fail 'RHOME must resolve to the selected environment/lib/R.'; return 1; }
 }
-prepareLibrary() {
- local lib="$PREFIX/lib/R/rstudio-library"
- [ ! -L "$lib" ] || { fail 'Refusing a symlink for the shared R package library.'; return 1; }
- if [ ! -d "$lib" ]; then /usr/bin/install -d -o root -g wheel -m 755 "$lib"; fi
- # Creating/selecting R does not grant shared writes. Administrators can
- # opt in through Admin Info > Shared R Library Help using the rstudio group.
-}
 renderConfig() {
  /usr/bin/awk '!/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' "$1"
  printf '\nrsession-which-r=%s/bin/R\nrsession-ld-library-path=%s/lib\nrsession-path=%s/rsession-conda\n' "$PREFIX" "$PREFIX" "$SCRIPT_DIR"
 }
+stageCondaConfig() {
+ local source="$1" destination="$2"
+ /usr/bin/awk '!/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' \
+  "$source" > "$destination" || return 1
+ printf '\nrsession-which-r=%s/bin/R\nrsession-ld-library-path=%s/lib\nrsession-path=%s/rsession-conda\n' \
+  "$PREFIX" "$PREFIX" "$SCRIPT_DIR" >> "$destination"
+ /usr/sbin/chown 0:0 "$destination" && /bin/chmod 644 "$destination"
+}
+stageSystemConfig() {
+ local destination="$1"
+ /usr/bin/awk '!/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' \
+  "$CONFIG_DIR/rserver.conf" > "$destination" || return 1
+ /usr/bin/awk '/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' \
+  "$SNAPSHOT/rserver.conf" >> "$destination" || return 1
+ /usr/sbin/chown 0:0 "$destination" && /bin/chmod 644 "$destination"
+}
+restoreConfig() {
+ local rollback="$1" restore
+ restore=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-restore.XXXXXX") || {
+  fail "Could not stage the previous R configuration for recovery; backup retained at $rollback."
+  return 1
+ }
+ if ! /bin/cp "$rollback" "$restore" || ! /usr/sbin/chown 0:0 "$restore" ||
+    ! /bin/chmod 644 "$restore" || ! /bin/mv -f "$restore" "$CONFIG_DIR/rserver.conf"; then
+  /bin/rm -f "$restore"
+  fail "Could not restore the previous R configuration; backup retained at $rollback."
+  return 1
+ fi
+ /bin/rm -f "$rollback"
+}
 selectEnvironment() {
- checkStopped
- validateEnvironment "$1"
+ validPath "$1"
+ PREFIX="$1"
  secureFile "$CONFIG_DIR/rserver.conf"
  [ ! -L "$SELECTION" ] && [ ! -L "$SNAPSHOT" ] || { fail 'Refusing symlinked Conda configuration.'; return 1; }
+ if [ -e "$SELECTION" ]; then secureFile "$SELECTION" || return 1; fi
  [ -x "$SCRIPT_DIR/rsession-conda" ] || { fail 'Install RStudio Server Manager with its Conda session launcher first.'; return 1; }
- prepareLibrary
- if [ ! -e "$SNAPSHOT" ]; then
-  /bin/mkdir -m 700 "$SNAPSHOT"
-  /bin/cp -p "$CONFIG_DIR/rserver.conf" "$SNAPSHOT/rserver.conf"
- else
-  secureDir "$SNAPSHOT"
-  secureFile "$SNAPSHOT/rserver.conf"
- fi
- local candidate
- candidate=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-config.XXXXXX")
- renderConfig "$CONFIG_DIR/rserver.conf" > "$candidate"
- /bin/chmod 644 "$candidate"
+ local candidate selectionCandidate rollback snapshotCandidate oldSelection= snapshotCreated=0
+ [ ! -f "$SELECTION" ] || oldSelection=$(cat "$SELECTION") || return 1
+ rollback=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-rollback.XXXXXX") || return 1
+ /bin/cp "$CONFIG_DIR/rserver.conf" "$rollback" || { /bin/rm -f "$rollback"; return 1; }
+ candidate=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-config.XXXXXX") || { /bin/rm -f "$rollback"; return 1; }
+ stageCondaConfig "$CONFIG_DIR/rserver.conf" "$candidate" || { /bin/rm -f "$candidate" "$rollback"; return 1; }
  local selectionCandidate
  selectionCandidate=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-prefix.XXXXXX")
- printf '%s\n' "$PREFIX" > "$selectionCandidate"
- /bin/chmod 644 "$selectionCandidate"
- /bin/mv -f "$selectionCandidate" "$SELECTION"
- /bin/mv -f "$candidate" "$CONFIG_DIR/rserver.conf"
- echo "Configured $PREFIX. Start the Server, then start new R sessions."
+ printf '%s\n' "$PREFIX" > "$selectionCandidate" && /usr/sbin/chown 0:0 "$selectionCandidate" && /bin/chmod 644 "$selectionCandidate" || {
+  /bin/rm -f "$candidate" "$selectionCandidate"; return 1;
+ }
+ # Prepare the original settings snapshot without changing the live config.
+ if [ -e "$SNAPSHOT" ]; then
+  secureDir "$SNAPSHOT" || { /bin/rm -f "$candidate" "$selectionCandidate" "$rollback"; return 1; }
+  secureFile "$SNAPSHOT/rserver.conf" || { /bin/rm -f "$candidate" "$selectionCandidate" "$rollback"; return 1; }
+ else
+  snapshotCandidate=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-snapshot.XXXXXX") || { /bin/rm -f "$candidate" "$selectionCandidate" "$rollback"; return 1; }
+  /bin/cp -p "$CONFIG_DIR/rserver.conf" "$snapshotCandidate" && /usr/sbin/chown 0:0 "$snapshotCandidate" && /bin/chmod 600 "$snapshotCandidate" || {
+   /bin/rm -f "$candidate" "$selectionCandidate" "$rollback" "$snapshotCandidate"; return 1;
+  }
+ fi
+ # Complete all validation/staging before interrupting sessions.
+ prepareServerForRChange || { /bin/rm -f "$candidate" "$selectionCandidate" "$rollback" "$snapshotCandidate"; return 1; }
+ if [ -n "$snapshotCandidate" ]; then
+  /bin/mkdir -m 700 "$SNAPSHOT" || { /bin/rm -f "$candidate" "$selectionCandidate" "$rollback" "$snapshotCandidate"; return 1; }
+  /bin/mv "$snapshotCandidate" "$SNAPSHOT/rserver.conf" || { /bin/rm -f "$candidate" "$selectionCandidate" "$rollback" "$snapshotCandidate"; /bin/rmdir "$SNAPSHOT" 2>/dev/null || true; return 1; }
+  snapshotCreated=1
+ fi
+ /bin/mv -f "$selectionCandidate" "$SELECTION" || {
+  /bin/rm -f "$candidate" "$rollback"
+  if [ "$snapshotCreated" -eq 1 ]; then /bin/rm -f "$SNAPSHOT/rserver.conf"; /bin/rmdir "$SNAPSHOT"; fi
+  return 1
+ }
+ /bin/mv -f "$candidate" "$CONFIG_DIR/rserver.conf" || {
+  [ -n "$oldSelection" ] && printf '%s\n' "$oldSelection" > "$SELECTION" || /bin/rm -f "$SELECTION"
+  /bin/rm -f "$rollback"
+  if [ "$snapshotCreated" -eq 1 ]; then /bin/rm -f "$SNAPSHOT/rserver.conf"; /bin/rmdir "$SNAPSHOT"; fi
+  return 1
+ }
+ if [ "$SERVER_WAS_RUNNING" -eq 1 ] && ! "$SERVER_CONTROL" restart; then
+  restoreConfig "$rollback" || return 1
+  if [ -n "$oldSelection" ]; then
+   printf '%s\n' "$oldSelection" > "$SELECTION" && /usr/sbin/chown 0:0 "$SELECTION" && /bin/chmod 644 "$SELECTION" || { fail 'Previous R configuration restored, but its selection record could not be restored.'; return 1; }
+  else /bin/rm -f "$SELECTION"; fi
+  if [ "$snapshotCreated" -eq 1 ]; then /bin/rm -f "$SNAPSHOT/rserver.conf"; /bin/rmdir "$SNAPSHOT"; fi
+  "$SERVER_CONTROL" start || { fail 'Restored the previous R configuration, but Server did not restart.'; return 1; }
+  fail 'Server did not start with the selected R environment; the previous R configuration was restored.'; return 1
+ fi
+ /bin/rm -f "$rollback"
+ if [ "$SERVER_WAS_RUNNING" -eq 1 ]; then echo "Configured $PREFIX and restarted RStudio Server with the new R environment."
+ else echo "Configured $PREFIX. RStudio Server remains stopped."; fi
  if [[ "$PREFIX" = /Volumes/* ]]; then
   echo 'External disk: configuration saved; background Server disk access has not been verified. If Server exits with Operation not permitted, enable RStudioServer.app in System Settings > Privacy & Security > Full Disk Access, then stop/start Server. Full Disk Access must be enabled manually; configuration selection does not grant it.'
  fi
 }
 useSystemR() {
- checkStopped
- if [ ! -e "$SELECTION" ]; then echo 'Shared Conda is already disabled.'; return; fi
+ [ -e "$SELECTION" ] || { echo 'System R is already selected.'; return 0; }
  secureFile "$SELECTION"
  secureDir "$SNAPSHOT"
  secureFile "$SNAPSHOT/rserver.conf"
  secureFile "$CONFIG_DIR/rserver.conf"
- local candidate
- candidate=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-config.XXXXXX")
+ local candidate rollback
+ rollback=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-rollback.XXXXXX") || return 1
+ /bin/cp "$CONFIG_DIR/rserver.conf" "$rollback" || { /bin/rm -f "$rollback"; return 1; }
+ candidate=$(/usr/bin/mktemp "$CONFIG_DIR/.conda-config.XXXXXX") || { /bin/rm -f "$rollback"; return 1; }
  # Restore only the three R settings we took over; preserve newer network
  # settings and all unrelated administrator configuration.
- /usr/bin/awk '!/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' "$CONFIG_DIR/rserver.conf" > "$candidate"
- /usr/bin/awk '/^[[:space:]]*(rsession-which-r|rsession-ld-library-path|rsession-path)[[:space:]]*=/' "$SNAPSHOT/rserver.conf" >> "$candidate"
- /bin/chmod 644 "$candidate"
- /bin/mv -f "$candidate" "$CONFIG_DIR/rserver.conf"
- /bin/rm "$SELECTION" "$SNAPSHOT/rserver.conf"
+ stageSystemConfig "$candidate" || { /bin/rm -f "$candidate" "$rollback"; return 1; }
+ prepareServerForRChange || { /bin/rm -f "$candidate" "$rollback"; return 1; }
+ /bin/mv -f "$candidate" "$CONFIG_DIR/rserver.conf" || { /bin/rm -f "$candidate" "$rollback"; return 1; }
+ if [ "$SERVER_WAS_RUNNING" -eq 1 ] && ! "$SERVER_CONTROL" restart; then
+  restoreConfig "$rollback" || return 1
+  "$SERVER_CONTROL" start || { fail 'Restored the previous R configuration, but Server did not restart.'; return 1; }
+  fail 'Server did not start with system R; the previous R configuration was restored.'; return 1
+ fi
+ /bin/rm -f "$rollback" "$SELECTION" "$SNAPSHOT/rserver.conf"
  /bin/rmdir "$SNAPSHOT"
- echo 'Restored the original R settings and per-user package libraries. Start the Server to apply.'
+ if [ "$SERVER_WAS_RUNNING" -eq 1 ]; then echo 'Restored the original R settings and restarted RStudio Server.'
+ else echo 'Restored the original R settings. RStudio Server remains stopped.'; fi
 }
 main() {
+ case "${1:-}" in
+  select) [ "$#" -eq 3 ] && [ "$3" = --confirmed-restart ] || { fail 'Confirmation required before switching R; use the Manager.'; return 2; } ;;
+  system) [ "$#" -eq 2 ] && [ "$2" = --confirmed-restart ] || { fail 'Confirmation required before switching R; use the Manager.'; return 2; } ;;
+ esac
  case "${1:-}" in
   status)
    if [ -f "$SELECTION" ]; then printf 'Shared Conda: '; cat "$SELECTION";
@@ -164,8 +267,8 @@ main() {
  esac
  lockSettings
  case "${1:-}" in
-  select) [ "$#" -eq 2 ] || { fail 'Usage: conda select PREFIX'; return 2; }; selectEnvironment "$2" ;;
-  system) [ "$#" -eq 1 ] || { fail 'Usage: conda system'; return 2; }; useSystemR ;;
+  select) selectEnvironment "$2" ;;
+  system) useSystemR ;;
   create)
    [ "$#" -eq 5 ] || { fail 'Usage: conda create CONDA NAME R_VERSION PYTHON_VERSION'; return 2; }
    condaTool "$2"; validName "$3"
@@ -180,7 +283,7 @@ main() {
    runConda create --yes --solver classic --override-channels --channel conda-forge \
     --strict-channel-priority --prefix "$PREFIX" "r-base=$4" "python=$5"
    printf 'RStudio Server managed environment\n' > "$PREFIX/.rstudio-managed-conda"
-   validateEnvironment "$PREFIX"; prepareLibrary
+   validateEnvironment "$PREFIX"
    echo "Created $PREFIX. Select it to use it for Server sessions." ;;
   install)
    [ "$#" -ge 4 ] || { fail 'Usage: conda install CONDA NAME PACKAGE...'; return 2; }
@@ -193,16 +296,8 @@ main() {
   remove)
    [ "$#" -eq 4 ] && [ "$4" = --confirm-delete ] || { fail 'Explicit --confirm-delete is required.'; return 2; }
    condaTool "$2"; managedPrefix "$3"; checkStopped; checkNotSelected
-   # Conda may delete the entire prefix, including files it did not install.
-   # Move the library outside the prefix first and retain it even on failure.
-   local_archive=$(/usr/bin/mktemp -d "$MANAGED_ROOT/$3-retained-library.XXXXXX")
-   if [ -d "$PREFIX/lib/R/rstudio-library" ]; then
-    /bin/mv "$PREFIX/lib/R/rstudio-library" "$local_archive/rstudio-library"
-   fi
-   if ! runConda env remove --yes --prefix "$PREFIX"; then
-    fail "Conda removal failed. Shared R packages were retained in $local_archive."; return 1
-   fi
-   echo "Removed Conda environment. Shared R packages were retained in $local_archive." ;;
+   runConda env remove --yes --prefix "$PREFIX"
+   echo "Removed Conda environment: $PREFIX" ;;
   *) fail 'Usage: rstudio-server conda {status|select PREFIX|system|create CONDA NAME R_VERSION PYTHON_VERSION|install CONDA NAME PACKAGE...|remove CONDA NAME --confirm-delete}'; return 2 ;;
  esac
 }

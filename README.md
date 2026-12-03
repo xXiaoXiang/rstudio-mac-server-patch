@@ -7,7 +7,7 @@ R and Conda are installed separately. Download installers from
 | Branch | Maintained code | Release tags |
 | --- | --- | --- |
 | `server-base` | arm64 dependencies, Open Directory/PAM, Server/browser UI, initial configuration and system-service lifecycle | `server-v2026.11.1+204` |
-| `main` (default) | independent native Manager, service controls, user/admin help, shared Conda R and optional `rstudio` group library sharing | `manager-v1.0.0` |
+| `main` (default) | independent native Manager, service controls, user/admin help, shared Conda R and optional `rstudio` group library sharing | `manager-v1.1.0` |
 
 `main` incorporates `dev/shared-conda-r` and all previous `main` changes. The old
 development branch remains available as history. Server patches live only on

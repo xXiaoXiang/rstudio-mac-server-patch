@@ -8,6 +8,7 @@ export PATH
 umask 077
 
 USER_STATE=/var/db/rstudio-server/accounts
+VOLUMES_ROOT=/Volumes
 LOCK_DIR=
 CREATING_USER=
 CREATING_HOME=
@@ -21,6 +22,11 @@ userAttribute() {
  /usr/bin/dscl -plist /Local/Default -read "/Users/$1" "$2" |
     /usr/bin/plutil -extract "dsAttrTypeStandard:$2.0" raw -o - -
 }
+externalVolumeMounted() {
+ local volume="$1"
+ [ -d "$volume" ] &&
+    [ "$(/usr/bin/stat -f '%d' "$volume")" != "$(/usr/bin/stat -f '%d' "$VOLUMES_ROOT")" ]
+}
 
 userHelp() {
  cat <<'HELP'
@@ -32,17 +38,17 @@ Usage:
 Create the storage parent once, for example:
   sudo /bin/mkdir -m 755 /Users/RStudioHomes
 
-The home must be NEW. Its parent must already exist, and the storage path must
-be root-owned and not writable by other users. External volumes must be mounted
-with ownership enabled; mount them before creating accounts or starting sessions.
+The home must be NEW and its parent must already exist. For external or network
+storage, the new account must have read/write access; local ownership or mode
+changes are not required when the storage system provides access another way.
 Creation prompts securely for a password in Terminal. The account is a standard
 local account with a non-login shell (/usr/bin/false), a unique UID and a private
 0700 home. Accounts are visible unless --hidden is specified.
 
 Only accounts created by this tool can be deleted or have visibility changed by
 this tool. Quit all of the user's sessions before deletion; running processes
-prevent deletion. Deletion preserves the home, makes its top directory root-owned
-and private, and does not remove RStudio's database/authentication history.
+prevent deletion. Deletion preserves the home and does not remove RStudio's
+database/authentication history. Local homes are made root-owned and private.
 
 IsHidden only controls login-window presentation. A non-login shell does not
 guarantee that all macOS graphical or remote login mechanisms are disabled.
@@ -73,7 +79,7 @@ secureDirectory() {
 }
 
 validateHome() {
- local requested="$1" parent leaf volume
+ local requested="$1" parent leaf volume relative
  case "$requested" in
     /*) ;;
     *) fail "--home must be an absolute path."; return 1 ;;
@@ -87,18 +93,22 @@ validateHome() {
     return 1
  fi
  case "$requested" in
-    /Volumes/*)
-       volume=${requested#/Volumes/}; volume=${volume%%/*}
-       if [ ! -d "/Volumes/$volume" ] ||
-          [ "$(/usr/bin/stat -f '%d' "/Volumes/$volume")" = "$(/usr/bin/stat -f '%d' /Volumes)" ]; then
-          fail "Mount the external volume first: /Volumes/$volume"; return 1
+    "$VOLUMES_ROOT"/*)
+       relative="${requested#"$VOLUMES_ROOT"/}"
+       volume="${relative%%/*}"
+       if ! externalVolumeMounted "$VOLUMES_ROOT/$volume"; then
+          fail "Mount the external volume first: $VOLUMES_ROOT/$volume"; return 1
        fi ;;
  esac
  parent=$(/usr/bin/dirname "$requested")
- secureDirectory "$parent" || return 1
- parent=$(cd "$parent" && /bin/pwd -P) || return 1
- leaf=$(/usr/bin/basename "$requested")
- ACCOUNT_HOME="${parent%/}/$leaf"
+ case "$requested" in
+    "$VOLUMES_ROOT"/*) ACCOUNT_HOME="$requested" ;;
+    *)
+       secureDirectory "$parent" || return 1
+       parent=$(cd "$parent" && /bin/pwd -P) || return 1
+       leaf=$(/usr/bin/basename "$requested")
+       ACCOUNT_HOME="${parent%/}/$leaf" ;;
+ esac
 }
 
 prepareState() {
@@ -139,7 +149,7 @@ allocateUid() {
 }
 
 createUser() {
- local name="$1" home= visibility=0 option record uuid
+ local name="$1" home= visibility=0 option record uuid external_home=0 probe
  shift
  validateUserName "$name" || return 1
  while [ "$#" -gt 0 ]; do
@@ -154,6 +164,7 @@ createUser() {
     esac
  done
  [ -n "$home" ] || { fail "Specify the new account's home using --home PATH."; return 1; }
+ case "$home" in "$VOLUMES_ROOT"/*) external_home=1 ;; esac
  validateHome "$home" || return 1
  record="/Users/$name"
  if /usr/bin/id "$name" >/dev/null 2>&1 || directoryService -read "$record" >/dev/null 2>&1; then
@@ -163,10 +174,11 @@ createUser() {
  prepareState || return 1
  [ ! -e "$USER_STATE/$name" ] || { fail "Managed account state already exists: $name"; return 1; }
  allocateUid || return 1
- /bin/mkdir -m 700 "$ACCOUNT_HOME" || return 1
- CREATING_HOME="$ACCOUNT_HOME"
- # POSIX mode alone does not remove inherited macOS ACL grants.
- /bin/chmod -N "$ACCOUNT_HOME" && /bin/chmod 700 "$ACCOUNT_HOME" || return 1
+ if [ "$external_home" -eq 0 ]; then
+    /bin/mkdir -m 700 "$ACCOUNT_HOME" || return 1
+    CREATING_HOME="$ACCOUNT_HOME"
+    /bin/chmod -N "$ACCOUNT_HOME" && /bin/chmod 700 "$ACCOUNT_HOME" || return 1
+ fi
  directoryService -create "$record" || return 1
  CREATING_USER="$name"
  directoryService -create "$record" UniqueID "$ACCOUNT_UID" &&
@@ -175,14 +187,21 @@ createUser() {
  directoryService -create "$record" UserShell /usr/bin/false &&
  directoryService -create "$record" RealName "RStudio Server ($name)" &&
  directoryService -create "$record" IsHidden "$visibility" || return 1
+ if [ "$external_home" -eq 1 ]; then
+    CREATING_HOME="$ACCOUNT_HOME"
+    /usr/bin/sudo -n -H -u "$name" /bin/mkdir "$ACCOUNT_HOME" || { fail "The new account cannot create its home on this volume. Check NAS/share access for this account."; return 1; }
+ fi
  # Open Directory creates GeneratedUID; do not overwrite that protected identity.
  uuid=$(userAttribute "$name" GeneratedUID) || return 1
- /usr/sbin/chown "$ACCOUNT_UID:20" "$ACCOUNT_HOME" || return 1
- [ "$(/usr/bin/stat -f '%u' "$ACCOUNT_HOME")" = "$ACCOUNT_UID" ] || {
-    fail "This storage does not enforce file ownership. Enable ownership or choose another volume."; return 1
- }
- (cd / && /usr/bin/sudo -n -H -u "$name" /bin/sh -c 'cd "$HOME" && test -w .') || {
-    fail "The account cannot access its home; check volume and ancestor permissions."; return 1
+ if [ "$external_home" -eq 0 ]; then
+    /usr/sbin/chown "$ACCOUNT_UID:20" "$ACCOUNT_HOME" || return 1
+    [ "$(/usr/bin/stat -f '%u' "$ACCOUNT_HOME")" = "$ACCOUNT_UID" ] || { fail "Could not set local home ownership."; return 1; }
+ else
+    : # NAS ownership and permissions are managed by the mounted filesystem.
+ fi
+ probe="$ACCOUNT_HOME/.rstudio-access-test.$$"
+ (cd / && /usr/bin/sudo -n -H -u "$name" /bin/sh -c 'cd "$HOME" && test -r . && test -w . && : > "$1" && rm -f "$1"' sh "$probe") || {
+    fail "The new account cannot read and write its home. Check the NAS or volume permissions."; return 1
  }
  printf 'Set the RStudio login password for %s (input is hidden).\n' "$name"
  directoryService -passwd "$record" < /dev/tty || return 1
@@ -209,27 +228,34 @@ loadManagedUser() {
 }
 
 deleteUser() {
- local name="$1" current_home
+ local name="$1" current_home external_home=0
  loadManagedUser "$name" || return 1
  if userHasProcesses "$ACCOUNT_UID"; then
     fail "The account still has running processes. Quit its RStudio sessions before deletion."; return 1
  fi
  current_home=$(userAttribute "$name" NFSHomeDirectory) || return 1
- [ "$current_home" = "$ACCOUNT_HOME" ] && [ -d "$ACCOUNT_HOME" ] && [ ! -L "$ACCOUNT_HOME" ] &&
-    [ "$(/usr/bin/stat -f '%u' "$ACCOUNT_HOME")" = "$ACCOUNT_UID" ] || {
+ [ "$current_home" = "$ACCOUNT_HOME" ] && [ -d "$ACCOUNT_HOME" ] && [ ! -L "$ACCOUNT_HOME" ] || {
     fail "The home has changed or its volume is unavailable; inspect it before deletion."; return 1
  }
- secureDirectory "$(/usr/bin/dirname "$ACCOUNT_HOME")" || return 1
- /usr/sbin/chown 0:0 "$ACCOUNT_HOME" && /bin/chmod -N "$ACCOUNT_HOME" && /bin/chmod 700 "$ACCOUNT_HOME" || return 1
+ case "$ACCOUNT_HOME" in "$VOLUMES_ROOT"/*) external_home=1 ;; esac
+ if [ "$external_home" -eq 0 ]; then
+    [ "$(/usr/bin/stat -f '%u' "$ACCOUNT_HOME")" = "$ACCOUNT_UID" ] || { fail "The home owner has changed; refusing to delete the account."; return 1; }
+    secureDirectory "$(/usr/bin/dirname "$ACCOUNT_HOME")" || return 1
+    /usr/sbin/chown 0:0 "$ACCOUNT_HOME" && /bin/chmod -N "$ACCOUNT_HOME" && /bin/chmod 700 "$ACCOUNT_HOME" || return 1
+ fi
  # Release macOS's home-directory registration before removing the account.
  if ! directoryService -create "/Users/$name" NFSHomeDirectory /var/empty ||
     ! directoryService -delete "/Users/$name"; then
     directoryService -create "/Users/$name" NFSHomeDirectory "$ACCOUNT_HOME"
-    /usr/sbin/chown "$ACCOUNT_UID:20" "$ACCOUNT_HOME"
+    if [ "$external_home" -eq 0 ]; then /usr/sbin/chown "$ACCOUNT_UID:20" "$ACCOUNT_HOME"; fi
     fail "Account removal failed; its home was preserved."; return 1
  fi
  /bin/rm -f "$USER_STATE/$name" || return 1
- printf 'Deleted account %s. Home preserved, root-owned and private: %s\n' "$name" "$ACCOUNT_HOME"
+ if [ "$external_home" -eq 1 ]; then
+    printf 'Deleted account %s. External home preserved: %s\n' "$name" "$ACCOUNT_HOME"
+ else
+    printf 'Deleted account %s. Home preserved, root-owned and private: %s\n' "$name" "$ACCOUNT_HOME"
+ fi
 }
 
 setVisibility() {
@@ -250,7 +276,7 @@ cleanup() {
     directoryService -delete "/Users/$CREATING_USER" || printf 'Inspect incomplete account: %s\n' "$CREATING_USER" >&2
  fi
  if [ -n "$CREATING_HOME" ]; then
-    /usr/sbin/chown 0:0 "$CREATING_HOME"
+    case "$CREATING_HOME" in "$VOLUMES_ROOT"/*) ;; *) /usr/sbin/chown 0:0 "$CREATING_HOME" ;; esac
     /bin/rmdir "$CREATING_HOME" || printf 'Home was preserved for inspection: %s\n' "$CREATING_HOME" >&2
  fi
  [ -z "$LOCK_DIR" ] || /bin/rmdir "$LOCK_DIR"

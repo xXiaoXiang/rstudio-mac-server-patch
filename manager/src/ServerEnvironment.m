@@ -2,214 +2,355 @@
  * Licensed under the GNU Affero General Public License, version 3. */
 #import "ServerEnvironment.h"
 #import "ServerPaths.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+
+static NSString *validateCondaR(NSString *prefix)
+{
+   if (!prefix.isAbsolutePath || [prefix containsString:@"\n"] || [prefix containsString:@"\r"])
+      return @"Choose an absolute Conda environment path.";
+   int directory = open(prefix.fileSystemRepresentation, O_RDONLY | O_DIRECTORY);
+   if (directory < 0)
+   {
+      int code = errno;
+      if (code == EPERM || code == EACCES)
+         return [NSString stringWithFormat:@"RStudioServerManager cannot access this directory (%s):\n%@\nGrant Full Disk Access to RStudioServerManager, then quit and reopen it.", strerror(code), prefix];
+      return [NSString stringWithFormat:@"Cannot open the selected environment (%s):\n%@", strerror(code), prefix];
+   }
+   close(directory);
+   NSFileManager *files = NSFileManager.defaultManager;
+   NSString *r = [prefix stringByAppendingPathComponent:@"bin/R"];
+   NSString *history = [prefix stringByAppendingPathComponent:@"conda-meta/history"];
+   NSString *library = [prefix stringByAppendingPathComponent:@"lib/R/lib/libR.dylib"];
+   if (![files isExecutableFileAtPath:r] || ![files fileExistsAtPath:history] ||
+       ![files fileExistsAtPath:library] || ![files fileExistsAtPath:[prefix stringByAppendingPathComponent:@"lib/R/library"]])
+      return [NSString stringWithFormat:@"No R environment found at:\n%@", prefix];
+   NSTask *lipo = [NSTask new];
+   lipo.executableURL = [NSURL fileURLWithPath:@"/usr/bin/lipo"];
+   lipo.arguments = @[@"-verify_arch", @"arm64", library];
+   NSError *error = nil;
+   if (![lipo launchAndReturnError:&error]) return error.localizedDescription;
+   [lipo waitUntilExit];
+   if (lipo.terminationStatus != 0) return @"R must be built for Apple silicon (arm64).";
+   return nil;
+}
 
 static NSString *quote(NSString *value)
 {
    return [NSString stringWithFormat:@"'%@'", [value stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
 }
 
-@interface ServerEnvironmentController ()
-@property(strong) NSTextField *conda;
-@property(strong) NSTextField *prefix;
-@property(strong) NSTextField *name;
-@property(strong) NSTextField *rVersion;
-@property(strong) NSTextField *pythonVersion;
-@property(strong) NSTextField *packages;
+static NSString *canonicalEnvironmentPath(NSString *path)
+{
+   return [path stringByResolvingSymlinksInPath].stringByStandardizingPath;
+}
+
+@interface ServerEnvironmentController () <NSTableViewDataSource, NSTableViewDelegate>
 @property(strong) NSTextField *status;
+@property(strong) NSTableView *environments;
+@property(strong) NSArray<NSDictionary<NSString *, NSString *> *> *installations;
 @property(strong) NSTextView *output;
-@property(strong) NSMutableArray<NSControl *> *actions;
+@property(strong) NSButton *scanButton;
+@property(strong) NSButton *selectButton;
+@property(strong) NSButton *systemButton;
 @property(strong) NSProgressIndicator *progress;
 @property BOOL busy;
+@property BOOL scanning;
+@property NSInteger operationFailureCode;
 @end
 
 @implementation ServerEnvironmentController
-
-- (NSTextField *)field:(NSString *)value y:(CGFloat)y label:(NSString *)text
+- (void)loadView
 {
-   NSTextField *label = [NSTextField labelWithString:text];
-   label.frame = NSMakeRect(24, y + 3, 160, 22);
-   [self.window.contentView addSubview:label];
-   NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(190, y, 500, 27)];
-   field.stringValue = value;
-   [self.window.contentView addSubview:field];
-   [self.actions addObject:field];
-   return field;
-}
-
-- (void)addButton:(NSString *)title frame:(NSRect)frame action:(SEL)action
-{
-   NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
-   button.frame = frame;
-   [self.window.contentView addSubview:button];
-   [self.actions addObject:button];
-}
-
-- (instancetype)init
-{
-   NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 740, 770)
-      styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-      backing:NSBackingStoreBuffered defer:NO];
-   self = [super initWithWindow:window];
-   if (!self) return nil;
-   window.title = @"RStudio Server R Environment";
-   [window center];
-   self.actions = [NSMutableArray new];
+   NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 712, 620)];
    self.status = [NSTextField wrappingLabelWithString:@""];
-   self.status.frame = NSMakeRect(24, 700, 690, 50);
+   self.status.frame = NSMakeRect(8, 578, 540, 32);
    self.status.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
-   [window.contentView addSubview:self.status];
-   NSTextField *info = [NSTextField wrappingLabelWithString:
-      @"Enable Full Disk Access for RStudioServer.app before selecting Conda R (Disk Access Help below). Quit all R sessions and stop Server before switching. Shared package writes remain optional: use Admin Info → Shared R Library Help."];
-   info.frame = NSMakeRect(24, 628, 690, 65);
-   [window.contentView addSubview:info];
-   self.conda = [self field:@"/opt/conda/bin/conda" y:590 label:@"Conda executable"];
-   self.prefix = [self field:@"" y:550 label:@"Environment folder"];
-   self.prefix.placeholderString = @"Choose an existing Conda environment containing R";
-   [self addButton:@"Browse…" frame:NSMakeRect(20, 505, 145, 32) action:@selector(browse:)];
-   [self addButton:@"Use Conda R" frame:NSMakeRect(170, 505, 255, 32) action:@selector(selectEnvironment:)];
-   [self addButton:@"Use System R" frame:NSMakeRect(435, 505, 255, 32) action:@selector(useSystem:)];
-   self.name = [self field:@"shared-r" y:456 label:@"Managed env name"];
-   self.rVersion = [self field:@"4.6" y:416 label:@"R version"];
-   self.pythonVersion = [self field:@"3.14" y:376 label:@"Python version"];
-   self.packages = [self field:@"r-essentials" y:336 label:@"Conda packages"];
-   self.packages.placeholderString = @"Space-separated package names, optionally with versions";
-   [self addButton:@"Create Environment" frame:NSMakeRect(20, 291, 220, 32) action:@selector(createEnvironment:)];
-   [self addButton:@"Install / Update Packages" frame:NSMakeRect(250, 291, 240, 32) action:@selector(installPackages:)];
-   [self addButton:@"Remove Environment…" frame:NSMakeRect(500, 291, 215, 32) action:@selector(removeEnvironment:)];
-   NSTextField *location = [NSTextField wrappingLabelWithString:
-      @"New environments: /Library/RStudioServer/conda-envs/<name>. Optional shared library: <environment>/lib/R/rstudio-library. Only writable rstudio group members use the shared default; other users keep personal libraries. Start the Server after selecting R."];
-   location.frame = NSMakeRect(24, 218, 690, 60);
-   [window.contentView addSubview:location];
-   NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(24, 55, 690, 155)];
-   scroll.hasVerticalScroller = YES;
-   scroll.borderType = NSBezelBorder;
-   self.output = [[NSTextView alloc] initWithFrame:scroll.bounds];
+   [view addSubview:self.status];
+   self.scanButton = [NSButton buttonWithTitle:@"Rescan" target:self action:@selector(scan:)];
+   self.scanButton.frame = NSMakeRect(570, 578, 132, 32);
+   [view addSubview:self.scanButton];
+
+   NSScrollView *list = [[NSScrollView alloc] initWithFrame:NSMakeRect(8, 292, 694, 274)];
+   list.hasVerticalScroller = YES;
+   list.borderType = NSBezelBorder;
+   self.environments = [[NSTableView alloc] initWithFrame:list.bounds];
+   NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"environment"];
+   column.width = 670;
+   [self.environments addTableColumn:column];
+   self.environments.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
+   self.environments.headerView = nil;
+   self.environments.rowHeight = 64;
+   self.environments.intercellSpacing = NSMakeSize(0, 4);
+   self.environments.allowsMultipleSelection = NO;
+   self.environments.allowsEmptySelection = YES;
+   self.environments.usesAlternatingRowBackgroundColors = YES;
+   self.environments.dataSource = self;
+   self.environments.delegate = self;
+   list.documentView = self.environments;
+   [view addSubview:list];
+
+   self.selectButton = [NSButton buttonWithTitle:@"Use Selected R" target:self action:@selector(selectEnvironment:)];
+   self.selectButton.frame = NSMakeRect(8, 246, 220, 34);
+   [view addSubview:self.selectButton];
+   self.systemButton = [NSButton buttonWithTitle:@"Use System R" target:self action:@selector(useSystemR:)];
+   self.systemButton.frame = NSMakeRect(240, 246, 220, 34);
+   [view addSubview:self.systemButton];
+   self.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(672, 252, 22, 22)];
+   self.progress.style = NSProgressIndicatorStyleSpinning;
+   self.progress.displayedWhenStopped = NO;
+   [view addSubview:self.progress];
+
+   NSTextField *label = [NSTextField labelWithString:@"Result"];
+   label.frame = NSMakeRect(8, 218, 690, 20);
+   [view addSubview:label];
+   NSScrollView *log = [[NSScrollView alloc] initWithFrame:NSMakeRect(8, 8, 694, 204)];
+   log.hasVerticalScroller = YES;
+   log.borderType = NSBezelBorder;
+   self.output = [[NSTextView alloc] initWithFrame:log.bounds];
    self.output.editable = NO;
+   self.output.selectable = YES;
    self.output.richText = NO;
    self.output.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
    self.output.autoresizingMask = NSViewWidthSizable;
-   scroll.documentView = self.output;
-   [window.contentView addSubview:scroll];
-   self.progress = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(24, 18, 22, 22)];
-   self.progress.style = NSProgressIndicatorStyleSpinning;
-   self.progress.displayedWhenStopped = NO;
-   [window.contentView addSubview:self.progress];
-   [self addButton:@"Disk Access Help…" frame:NSMakeRect(65, 14, 200, 30) action:@selector(diskAccessHelp:)];
-   [self addButton:@"Refresh" frame:NSMakeRect(570, 14, 145, 30) action:@selector(refresh:)];
-   [self refresh:nil];
-   return self;
+   log.documentView = self.output;
+   [view addSubview:log];
+
+   self.view = view;
+   [self refreshStatus];
+   [self scan:nil];
 }
 
-- (void)refresh:(id)sender
+- (NSString *)selectedPrefix
 {
-   if (self.busy) return;
-   NSString *prefix = [NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix"
-      encoding:NSUTF8StringEncoding error:nil];
-   prefix = [prefix stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-   self.status.stringValue = prefix.length
-      ? [@"Configured Conda environment: " stringByAppendingString:prefix]
-      : @"Shared Conda disabled — original R settings and library defaults apply";
-   if (prefix.length) self.prefix.stringValue = prefix;
+   NSInteger row = self.environments.selectedRow;
+   if (row < 0 || row >= (NSInteger)self.installations.count) return nil;
+   return self.installations[row][@"prefix"];
 }
 
-- (void)browse:(id)sender
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView
 {
-   NSOpenPanel *panel = [NSOpenPanel openPanel];
-   panel.canChooseDirectories = YES;
-   panel.canChooseFiles = NO;
-   panel.canCreateDirectories = NO;
-   panel.prompt = @"Select Environment";
-   if (self.prefix.stringValue.length)
-      panel.directoryURL = [NSURL fileURLWithPath:self.prefix.stringValue isDirectory:YES];
-   panel.message = @"Select the Conda environment folder containing bin/R and conda-meta.";
-   if ([panel runModal] == NSModalResponseOK) self.prefix.stringValue = panel.URL.path;
+   return self.installations.count;
 }
 
-- (void)diskAccessHelp:(id)sender
+- (NSView *)tableView:(NSTableView *)tableView viewForTableColumn:(NSTableColumn *)column row:(NSInteger)row
 {
-   NSAlert *alert = [NSAlert new];
-   alert.messageText = @"Enable Full Disk Access for RStudio Server";
-   alert.informativeText = @"R environment switching uses Full Disk Access for protected files and external disks.\n\n1. Open System Settings → Privacy & Security → Full Disk Access.\n2. Click +, add /Applications/RStudioServer.app, and enable it. Show App in Finder can help locate it.\n3. Quit and reopen Manager, retry the environment selection, then stop and start Server and open a new R session.\n\nSaving the environment configuration does not verify background Server access. Full Disk Access grants broad access to protected files and must be enabled manually in macOS settings.";
-   [alert addButtonWithTitle:@"Open Full Disk Access"];
-   [alert addButtonWithTitle:@"Show App in Finder"];
-   [alert addButtonWithTitle:@"Done"];
-   NSModalResponse response = [alert runModal];
-   if (response == NSAlertFirstButtonReturn)
-      [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
-         @"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"]];
-   else if (response == NSAlertSecondButtonReturn)
-      [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:
-         @[[NSURL fileURLWithPath:RStudioServerBundlePath()]]];
+   NSTableCellView *cell = [tableView makeViewWithIdentifier:@"environment" owner:self];
+   if (!cell)
+   {
+      cell = [[NSTableCellView alloc] initWithFrame:NSMakeRect(0, 0, column.width, 64)];
+      cell.identifier = @"environment";
+      NSTextField *title = [NSTextField labelWithString:@""];
+      title.frame = NSMakeRect(12, 34, column.width - 24, 22);
+      title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+      title.autoresizingMask = NSViewWidthSizable;
+      title.tag = 1;
+      cell.textField = title;
+      [cell addSubview:title];
+      NSTextField *path = [NSTextField labelWithString:@""];
+      path.frame = NSMakeRect(12, 10, column.width - 24, 20);
+      path.font = [NSFont systemFontOfSize:11];
+      path.textColor = NSColor.secondaryLabelColor;
+      path.lineBreakMode = NSLineBreakByTruncatingMiddle;
+      path.autoresizingMask = NSViewWidthSizable;
+      path.tag = 2;
+      [cell addSubview:path];
+   }
+   NSDictionary *record = self.installations[row];
+   cell.textField.stringValue = [NSString stringWithFormat:@"%@   ·   R %@", [record[@"prefix"] lastPathComponent], record[@"version"]];
+   ((NSTextField *)[cell viewWithTag:2]).stringValue = record[@"prefix"];
+   cell.toolTip = record[@"prefix"];
+   return cell;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)notification
+{
+   [self updateActions];
+}
+
+- (void)updateActions
+{
+   BOOL available = !self.busy && !self.scanning;
+   self.scanButton.enabled = available;
+   self.selectButton.enabled = available && [self selectedPrefix] != nil;
+   self.systemButton.enabled = available;
+   if (available) [self.progress stopAnimation:nil];
+   else [self.progress startAnimation:nil];
+}
+
+- (NSArray<NSString *> *)candidatePrefixes
+{
+   NSFileManager *fm = NSFileManager.defaultManager;
+   NSMutableSet<NSString *> *roots = [NSMutableSet setWithArray:@[@"/opt/conda/envs", @"/opt/miniforge3/envs", @"/opt/miniconda3/envs", @"/opt/anaconda3/envs", @"/opt/homebrew/Caskroom/miniforge/base/envs", @"/usr/local/Caskroom/miniforge/base/envs"]];
+   NSString *home = NSHomeDirectory();
+   for (NSString *base in @[@"miniforge3", @"miniconda3", @"anaconda3", @"mambaforge", @"micromamba"])
+   {
+      [roots addObject:[home stringByAppendingPathComponent:[base stringByAppendingPathComponent:@"envs"]]];
+      [roots addObject:[home stringByAppendingPathComponent:[base stringByAppendingPathComponent:@"base/envs"]]];
+   }
+   NSString *registry = [home stringByAppendingPathComponent:@".conda/environments.txt"];
+   NSString *registered = [NSString stringWithContentsOfFile:registry encoding:NSUTF8StringEncoding error:nil];
+   for (NSString *path in [registered componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+      if (path.length) [roots addObject:[path stringByDeletingLastPathComponent]];
+   NSArray *volumes = [fm contentsOfDirectoryAtPath:@"/Volumes" error:nil] ?: @[];
+   for (NSString *volume in volumes)
+   {
+      NSString *root = [@"/Volumes" stringByAppendingPathComponent:volume];
+      [roots addObject:[root stringByAppendingPathComponent:@"conda/envs"]];
+      [roots addObject:[root stringByAppendingPathComponent:@"envs"]];
+      for (NSString *installer in @[@"miniforge3", @"miniconda3", @"anaconda3", @"mambaforge"])
+      {
+         [roots addObject:[root stringByAppendingPathComponent:[installer stringByAppendingPathComponent:@"envs"]]];
+         [roots addObject:[root stringByAppendingPathComponent:[installer stringByAppendingPathComponent:@"base/envs"]]];
+      }
+   }
+   NSMutableSet<NSString *> *prefixes = [NSMutableSet set];
+   NSString *current = [NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix" encoding:NSUTF8StringEncoding error:nil];
+   current = [current stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+   if (current.length) [prefixes addObject:current];
+   for (NSString *root in roots)
+   {
+      NSArray *children = [fm contentsOfDirectoryAtPath:root error:nil];
+      for (NSString *child in children ?: @[]) [prefixes addObject:[root stringByAppendingPathComponent:child]];
+      NSString *base = [root stringByDeletingLastPathComponent];
+      if ([fm fileExistsAtPath:[base stringByAppendingPathComponent:@"conda-meta/history"]]) [prefixes addObject:base];
+   }
+   return [[prefixes allObjects] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+}
+
+- (void)scan:(id)sender
+{
+   if (self.busy || self.scanning) return;
+   NSString *selection = [self selectedPrefix];
+   if (!selection.length)
+      selection = [[NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix" encoding:NSUTF8StringEncoding error:nil]
+         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+   if (selection.length) selection = canonicalEnvironmentPath(selection);
+   self.scanning = YES;
+   [self updateActions];
+   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NSFileManager *files = NSFileManager.defaultManager;
+      NSMutableArray *records = [NSMutableArray array];
+      NSMutableSet<NSString *> *seenPrefixes = [NSMutableSet set];
+      for (NSString *prefix in [self candidatePrefixes])
+      {
+         NSString *actualPrefix = canonicalEnvironmentPath(prefix);
+         if ([seenPrefixes containsObject:actualPrefix] ||
+             ![files isExecutableFileAtPath:[actualPrefix stringByAppendingPathComponent:@"bin/R"]] ||
+             ![files fileExistsAtPath:[actualPrefix stringByAppendingPathComponent:@"conda-meta/history"]] ||
+             ![files fileExistsAtPath:[actualPrefix stringByAppendingPathComponent:@"lib/R/library"]])
+            continue;
+         [seenPrefixes addObject:actualPrefix];
+         // Read R's package metadata rather than executing every candidate.
+         NSString *description = [NSString stringWithContentsOfFile:
+            [actualPrefix stringByAppendingPathComponent:@"lib/R/library/base/DESCRIPTION"] encoding:NSUTF8StringEncoding error:nil];
+         NSString *version = @"unknown";
+         for (NSString *line in [description componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])
+            if ([line hasPrefix:@"Version:"])
+               version = [[line substringFromIndex:8] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+         [records addObject:@{@"prefix":actualPrefix, @"version":version}];
+      }
+      dispatch_async(dispatch_get_main_queue(), ^{
+         self.installations = records;
+         [self.environments reloadData];
+         for (NSUInteger i = 0; i < records.count; ++i)
+            if ([records[i][@"prefix"] isEqualToString:selection])
+               [self.environments selectRowIndexes:[NSIndexSet indexSetWithIndex:i] byExtendingSelection:NO];
+         self.scanning = NO;
+         if (!records.count)
+            self.output.string = @"No Conda R environments found. Check that the volume is mounted and Manager can access it, then Rescan.";
+         [self refreshStatus];
+         [self updateActions];
+      });
+   });
+}
+
+- (void)refreshStatus
+{
+   NSString *prefix = [[NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix" encoding:NSUTF8StringEncoding error:nil]
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+   if (prefix.length) prefix = canonicalEnvironmentPath(prefix);
+   self.status.stringValue = prefix.length ? [@"Selected R: " stringByAppendingString:prefix] : @"System R selected";
 }
 
 - (void)run:(NSArray<NSString *> *)arguments
 {
-   if (self.busy) return;
+   if (self.busy || self.scanning) return;
    NSString *tool = RStudioManagerTool(@"rstudio-server-conda");
-   if (![NSFileManager.defaultManager isExecutableFileAtPath:tool] ||
-       ![NSFileManager.defaultManager isExecutableFileAtPath:[RStudioServerBinPath() stringByAppendingPathComponent:@"rsession"]])
-   {
-      self.output.string = @"Install RStudio Server Base or the full package before applying system settings.";
-      return;
-   }
    NSMutableArray *parts = [NSMutableArray arrayWithObject:quote(tool)];
    for (NSString *arg in arguments) [parts addObject:quote(arg)];
-   NSString *command = [@"cd / && " stringByAppendingString:
-      [[parts componentsJoinedByString:@" "] stringByAppendingString:@" 2>&1"]];
+   NSString *command = [@"cd / && " stringByAppendingString:[[parts componentsJoinedByString:@" "] stringByAppendingString:@" 2>&1"]];
    command = [command stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
    command = [command stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
    NSString *source = [NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges", command];
    self.busy = YES;
-   for (NSControl *action in self.actions) action.enabled = NO;
-   self.output.string = @"Waiting for administrator authorization and Conda to finish. Environment creation or package installation may take several minutes.\n";
-   [self.progress startAnimation:nil];
+   self.output.string = @"Waiting for administrator authorization…";
+   [self updateActions];
    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       NSDictionary *error = nil;
       NSAppleScript *script = [[NSAppleScript alloc] initWithSource:source];
       NSAppleEventDescriptor *result = [script executeAndReturnError:&error];
+      // A successful do-shell-script result means exit status 0, regardless
+      // of leading config checks or other diagnostic output.
       NSString *message = result.stringValue ?: error[NSAppleScriptErrorMessage] ?: @"The operation did not complete.";
+      NSString *heading = result ? @"R environment updated." :
+         ([error[NSAppleScriptErrorNumber] integerValue] == -128 ? @"Operation cancelled." : @"R environment change failed.");
+      NSInteger failureCode = result ? 0 : [error[NSAppleScriptErrorNumber] integerValue];
       dispatch_async(dispatch_get_main_queue(), ^{
-         self.output.string = message;
+         self.operationFailureCode = failureCode;
+         self.output.string = [NSString stringWithFormat:@"%@\n\n%@", heading, message];
+         [self.output scrollRangeToVisible:NSMakeRange(0, 0)];
          self.busy = NO;
-         for (NSControl *action in self.actions) action.enabled = YES;
-         [self.progress stopAnimation:nil];
-         [self refresh:nil];
-         NSString *selected = [NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix"
-            encoding:NSUTF8StringEncoding error:nil];
-         BOOL externalSelection = result && [arguments.firstObject isEqualToString:@"select"] &&
-            [selected hasPrefix:@"/Volumes/"];
-         if (externalSelection || (!result && ([message containsString:@"Directory access denied:"] ||
-                         [message containsString:@"Operation not permitted"] ||
-                         [message containsString:@"Permission denied"])))
+         [self refreshStatus];
+         [self updateActions];
+         if (self.view.window)
          {
-            [self diskAccessHelp:nil];
+            [self.view.window makeKeyAndOrderFront:nil];
+            [NSApp activateIgnoringOtherApps:YES];
          }
       });
    });
 }
 
-- (void)selectEnvironment:(id)sender { [self run:@[@"select", self.prefix.stringValue]]; }
-- (void)useSystem:(id)sender { [self run:@[@"system"]]; }
-- (void)createEnvironment:(id)sender
+- (BOOL)confirmRestart
 {
-   self.prefix.stringValue = [@"/Library/RStudioServer/conda-envs" stringByAppendingPathComponent:self.name.stringValue];
-   [self run:@[@"create", self.conda.stringValue, self.name.stringValue, self.rVersion.stringValue, self.pythonVersion.stringValue]];
+   NSAlert *alert = [NSAlert new]; alert.messageText = @"Switch R environment?";
+   alert.informativeText = @"Running R sessions will be forcibly stopped. Save your work first.";
+   [alert addButtonWithTitle:@"Cancel"]; [alert addButtonWithTitle:@"Restart and Switch R"];
+   return [alert runModal] == NSAlertSecondButtonReturn;
 }
-- (void)installPackages:(id)sender
+- (void)selectEnvironment:(id)sender
 {
-   NSMutableArray *args = [NSMutableArray arrayWithArray:@[@"install", self.conda.stringValue, self.name.stringValue]];
-   for (NSString *spec in [self.packages.stringValue componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet])
-      if (spec.length) [args addObject:spec];
-   [self run:args];
+   if (self.busy || self.scanning) return;
+   NSString *prefix = [self selectedPrefix];
+   if (!prefix.length) return;
+   prefix = canonicalEnvironmentPath(prefix);
+   NSString *current = [[NSString stringWithContentsOfFile:@"/etc/rstudio/shared-conda-prefix" encoding:NSUTF8StringEncoding error:nil]
+      stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+   if (current.length) current = canonicalEnvironmentPath(current);
+   if ([current isEqualToString:prefix])
+   {
+      self.output.string = @"This R environment is already selected.";
+      return;
+   }
+   NSString *validation = validateCondaR(prefix);
+   if (validation) { self.output.string = validation; return; }
+   self.operationFailureCode = 0;
+   if ([self confirmRestart]) [self run:@[@"select", prefix, @"--confirmed-restart"]];
+   else self.operationFailureCode = -128;
 }
-- (void)removeEnvironment:(id)sender
+- (void)useSystemR:(id)sender
 {
-   NSAlert *alert = [NSAlert new];
-   alert.messageText = [NSString stringWithFormat:@"Remove managed environment “%@”?", self.name.stringValue];
-   alert.informativeText = @"This removes its Conda-installed R, Python and other Conda packages. Shared R library files are preserved. Select system R first and stop the Server.";
-   [alert addButtonWithTitle:@"Cancel"];
-   [alert addButtonWithTitle:@"Remove Environment"];
-   if ([alert runModal] == NSAlertSecondButtonReturn)
-      [self run:@[@"remove", self.conda.stringValue, self.name.stringValue, @"--confirm-delete"]];
+   if (self.busy || self.scanning) return;
+   if (![NSFileManager.defaultManager fileExistsAtPath:@"/etc/rstudio/shared-conda-prefix"])
+   {
+      self.output.string = @"System R is already selected.";
+      return;
+   }
+   self.operationFailureCode = 0;
+   if ([self confirmRestart]) [self run:@[@"system", @"--confirmed-restart"]];
+   else self.operationFailureCode = -128;
 }
 @end

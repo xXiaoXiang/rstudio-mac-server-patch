@@ -148,14 +148,13 @@ The help window restricts generated library targets to:
 | R installation | Package library to share |
 | --- | --- |
 | Homebrew R 4.6 | `/opt/homebrew/lib/R/4.6/site-library` |
-| Selected Conda prefix | `<prefix>/lib/R/rstudio-library` |
+| Selected Conda prefix | `<prefix>/lib/R/library` |
 
 For another Homebrew R minor version, edit the version field. The target must
 already exist and must not be a symlink. The ACL commands use `find -P`, affect
 existing directories/files and set directory inheritance for future packages,
 including packages installed with a restrictive umask. Other ACLs and ownership
-are preserved. Do not grant access to the whole Homebrew/Conda prefix or to R's
-base package directory (`lib/R/library`).
+are preserved. Do not grant access to the whole Homebrew/Conda prefix.
 
 Write access and default installation location are separate. Homebrew R normally
 places a user's home library first, even if the shared site library is writable.
@@ -207,11 +206,11 @@ The selected environment uses these settings:
 - A bundled session launcher sets `CONDA_PREFIX`, adds `<prefix>/bin` to `PATH`,
   and restores macOS `DYLD` library paths immediately before executing
   `rsession` as the authenticated user.
-- For a member of `rstudio` who can write to `<prefix>/lib/R/rstudio-library`,
-  `R_LIBS_USER`, `R_LIBS` and `--r-libs-user` select that shared package library.
-  Other users retain their personal library defaults. The administrator enables
-  group writes separately using **Shared R Library Help…**; Conda's
-  `<prefix>/lib/R/library`, R executable and other files stay protected.
+- Manager leaves `R_LIBS_USER` unset. R uses its normal default library selection:
+  if the authenticated user can write to `<prefix>/lib/R/library`, packages go
+  there; otherwise R uses the user's home library. Administrators may grant the
+  `rstudio` group access to this Conda package library using **Shared R Library
+  Help…**.
 - When the environment contains Python, `RETICULATE_PYTHON` selects it.
 
 The launcher does not run `conda init`, shell profiles or arbitrary activation
@@ -341,19 +340,17 @@ rstudio_alice and that password. The account has its own UID, staff primary grou
 --hidden, or omit both, for a visible account. No existing account or home is
 adopted, overwritten or recursively chowned.
 
-Storage paths must be root-owned and must not be group/world-writable, including
-their resolved ancestors. For an external volume, mount it first and enable file
-ownership. An administrator can prepare a dedicated APFS volume, for example:
+For local storage, choose a root-managed parent. External volumes and NAS homes
+are supported when the mounted filesystem grants the new account read/write
+access; the helper does not change mount or parent permissions. The home itself
+must be new. The helper tests account access after creation. For example, mount
+the volume first and create the home under an existing writable share:
 
-    sudo /usr/sbin/diskutil enableOwnership /Volumes/RStudioData
-    sudo /usr/sbin/chown root:wheel /Volumes/RStudioData
-    sudo /bin/chmod 755 /Volumes/RStudioData
-    sudo /bin/mkdir -m 755 /Volumes/RStudioData/RStudioHomes
-    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users create-user rstudio_alice --home /Volumes/RStudioData/RStudioHomes/rstudio_alice --hidden
+    sudo /Library/Application\ Support/RStudioServer/Manager/bin/rstudio-server-users create-user rstudio_alice --home /Volumes/home/rstudio_alice --hidden
 
-Use the actual mounted volume name. The volume must be mounted and unlocked
-before the user starts an R session; a login-screen hidden account does not
-automatically unlock external storage.
+Use the actual mounted share name. It must be mounted and accessible to the new
+account before an R session starts. Network shares may require server-side ACLs
+or mount options that map the macOS account to a NAS identity.
 
 Choose **Change Visibility** or **Delete User** in the help window for their
 individual commands. Only accounts created by this helper can be modified by it:

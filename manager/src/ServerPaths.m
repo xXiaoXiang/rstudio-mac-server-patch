@@ -39,6 +39,46 @@ static int runServiceHost(NSString *argument, NSString **output)
    return task.terminationStatus;
 }
 
+static NSString *shellQuote(NSString *value)
+{
+   return [NSString stringWithFormat:@"'%@'", [value stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
+}
+
+BOOL RStudioRunAsAdministrator(NSString *action, NSString **output, NSError **error)
+{
+   NSString *tool;
+   NSString *argument;
+   if ([action isEqualToString:@"start"] || [action isEqualToString:@"stop"])
+   {
+      tool = [RStudioServerBinPath() stringByAppendingPathComponent:@"rstudio-server"];
+      argument = action;
+   }
+   else if ([action isEqualToString:@"enable-startup"] || [action isEqualToString:@"disable-startup"])
+   {
+      tool = [RStudioServerBundlePath() stringByAppendingPathComponent:@"Contents/MacOS/RStudioServer"];
+      argument = [action isEqualToString:@"enable-startup"] ? @"--enable-service" : @"--disable-service";
+   }
+   else
+   {
+      if (error) *error = [NSError errorWithDomain:@"org.rstudio.RStudioServerManager" code:2
+         userInfo:@{NSLocalizedDescriptionKey:@"Unknown service operation."}];
+      return NO;
+   }
+   NSString *command = [NSString stringWithFormat:@"cd / && %@ %@ 2>&1", shellQuote(tool), shellQuote(argument)];
+   command = [command stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
+   command = [command stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+   NSString *source = [NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges", command];
+   NSDictionary *scriptError = nil;
+   NSAppleScript *script = [[NSAppleScript alloc] initWithSource:source];
+   NSAppleEventDescriptor *result = [script executeAndReturnError:&scriptError];
+   if (output) *output = result.stringValue ?: scriptError[NSAppleScriptErrorMessage] ?: @"";
+   if (!result && error)
+      *error = [NSError errorWithDomain:@"org.rstudio.RStudioServerManager"
+         code:[scriptError[NSAppleScriptErrorNumber] integerValue]
+         userInfo:@{NSLocalizedDescriptionKey:scriptError[NSAppleScriptErrorMessage] ?: @"Administrator operation failed."}];
+   return result != nil;
+}
+
 NSString *RStudioStartupStatus(void)
 {
    NSString *status = nil;
@@ -50,9 +90,13 @@ NSString *RStudioStartupStatus(void)
 BOOL RStudioChangeStartup(BOOL enabled, NSError **error)
 {
    NSString *message = nil;
-   int result = runServiceHost(enabled ? @"--enable-service" : @"--disable-service", &message);
-   if (result != 0 && result != 3 && error)
+   NSString *operation = enabled ? @"--enable-service" : @"--disable-service";
+   int result = runServiceHost(operation, &message);
+   // Exit 3 means macOS registered the item but still requires explicit
+   // approval in Login Items. The UI guides the user to that setting.
+   if (enabled && result == 3) return YES;
+   if (result != 0 && error)
       *error = [NSError errorWithDomain:@"org.rstudio.RStudioServerManager" code:result
-         userInfo:@{NSLocalizedDescriptionKey:message ?: @"The service operation failed."}];
-   return result == 0 || result == 3;
+         userInfo:@{NSLocalizedDescriptionKey:message.length ? message : @"The background service operation failed."}];
+   return result == 0;
 }

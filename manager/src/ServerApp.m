@@ -32,8 +32,13 @@ static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOO
 @property(strong) NSTextField *startupStatusLabel;
 @property(strong) NSButton *serverButton;
 @property(strong) NSButton *startupButton;
+@property(strong) NSSegmentedControl *sectionSelector;
+@property(strong) NSView *panelHost;
 @property(strong) ServerAccountsController *accountsController;
 @property(strong) ServerEnvironmentController *environmentController;
+@property NSInteger activeSection;
+@property NSLayoutConstraint *panelHeightConstraint;
+@property NSStackView *mainStack;
 @end
 
 @implementation ServerAppDelegate
@@ -75,17 +80,10 @@ static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOO
 {
    [self refreshStatus];
    BOOL running = [self.serverStatusLabel.stringValue hasSuffix:@"Running"];
-   NSString *tool = [RStudioServerBinPath() stringByAppendingPathComponent:@"rstudio-server"];
-   NSString *quoted = [NSString stringWithFormat:@"'%@'", [tool stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]];
-   NSString *command = [NSString stringWithFormat:@"%@ %@", quoted, running ? @"stop" : @"start"];
-   command = [command stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"];
-   command = [command stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
-   NSAppleScript *script = [[NSAppleScript alloc] initWithSource:[NSString stringWithFormat:
-      @"do shell script \"%@\" with administrator privileges", command]];
-   NSDictionary *error = nil;
-   if (![script executeAndReturnError:&error] && [error[NSAppleScriptErrorNumber] integerValue] != -128)
-      [self showError:[NSError errorWithDomain:@"org.rstudio.RStudioServer" code:3
-         userInfo:@{NSLocalizedDescriptionKey:error[NSAppleScriptErrorMessage] ?: @"Administrator authorization failed."}]];
+   NSString *output = nil;
+   NSError *error = nil;
+   if (!RStudioRunAsAdministrator(running ? @"stop" : @"start", &output, &error))
+      [self showError:error];
    [self refreshStatus];
 }
 
@@ -99,6 +97,7 @@ static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOO
 
 - (void)showError:(NSError *)error
 {
+   if (error.code == -128) return;
    NSAlert *alert = [NSAlert new];
    alert.messageText = @"RStudio Server could not complete the request";
    alert.informativeText = error.localizedDescription ?: @"Check the application installation and try again.";
@@ -110,6 +109,7 @@ static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOO
    NSError *error = nil;
    BOOL enabled = RStudioChangeStartup(YES, &error);
    [self refreshStatus];
+   if (!enabled && error.code == -128) return;
    if ([RStudioStartupStatus() isEqualToString:@"approval-required"])
    {
       NSAlert *alert = [NSAlert new];
@@ -127,22 +127,53 @@ static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOO
 - (void)disableStartup:(id)sender
 {
    NSError *error = nil;
-   if (!RStudioChangeStartup(NO, &error))
+   if (!RStudioChangeStartup(NO, &error) && error.code != -128)
       [self showError:error];
    [self refreshStatus];
 }
 
 - (void)showAccounts:(id)sender
 {
-   if (!self.accountsController) self.accountsController = [ServerAccountsController new];
-   [self.accountsController showWindow:nil];
+   [self showPanel:0];
 }
 
 - (void)showEnvironment:(id)sender
 {
-   if (!self.environmentController) self.environmentController = [ServerEnvironmentController new];
-   [self.environmentController showWindow:nil];
+   [self showPanel:1];
 }
+
+- (void)showPanel:(NSInteger)index
+{
+   if (index == self.activeSection) index = -1;
+   self.activeSection = index;
+   self.sectionSelector.selectedSegment = index;
+   BOOL expanded = index >= 0;
+   self.panelHost.hidden = !expanded;
+   CGFloat height = expanded ? 800 : 210;
+   [self.window setContentSize:NSMakeSize(760, height)];
+   self.serverStatusLabel.frame = NSMakeRect(24, height - 40, 430, 28);
+   self.serverButton.frame = NSMakeRect(575, height - 46, 160, 34);
+   self.startupStatusLabel.frame = NSMakeRect(24, height - 84, 430, 28);
+   self.startupButton.frame = NSMakeRect(575, height - 90, 160, 34);
+   self.sectionSelector.frame = NSMakeRect(24, height - 140, 712, 32);
+   self.panelHost.frame = NSMakeRect(24, 8, 712, expanded ? 620 : 0);
+   [self.window.contentView layoutSubtreeIfNeeded];
+   if (!expanded) return;
+   NSViewController *controller = index == 0 ? (NSViewController *)self.accountsController : (NSViewController *)self.environmentController;
+   if (!controller)
+   {
+      controller = index == 0 ? (NSViewController *)[ServerAccountsController new] : (NSViewController *)[ServerEnvironmentController new];
+      if (index == 0) self.accountsController = (ServerAccountsController *)controller;
+      else self.environmentController = (ServerEnvironmentController *)controller;
+   }
+   for (NSView *subview in self.panelHost.subviews) [subview removeFromSuperview];
+   NSView *panel = controller.view;
+   panel.frame = self.panelHost.bounds;
+   panel.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+   [self.panelHost addSubview:panel];
+}
+
+- (void)sectionChanged:(id)sender { [self showPanel:self.sectionSelector.selectedSegment]; }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification
 {
@@ -151,33 +182,40 @@ static void setStatus(NSTextField *label, NSString *prefix, NSString *state, BOO
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
-   self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 560, 220)
+   self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 760, 210)
       styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
       backing:NSBackingStoreBuffered defer:NO];
    self.window.title = @"RStudio Server Manager";
    self.serverStatusLabel = [NSTextField labelWithString:@""];
-   self.serverStatusLabel.frame = NSMakeRect(24, 160, 350, 28);
+   self.serverStatusLabel.frame = NSMakeRect(24, 170, 430, 28);
    self.serverStatusLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
    [self.window.contentView addSubview:self.serverStatusLabel];
    self.serverButton = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleServer:)];
-   self.serverButton.frame = NSMakeRect(385, 156, 150, 34);
+   self.serverButton.frame = NSMakeRect(575, 166, 160, 34);
    [self.window.contentView addSubview:self.serverButton];
    self.startupStatusLabel = [NSTextField labelWithString:@""];
-   self.startupStatusLabel.frame = NSMakeRect(24, 105, 350, 28);
+   self.startupStatusLabel.frame = NSMakeRect(24, 126, 430, 28);
    self.startupStatusLabel.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
    [self.window.contentView addSubview:self.startupStatusLabel];
    self.startupButton = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleStartup:)];
-   self.startupButton.frame = NSMakeRect(385, 101, 150, 34);
+   self.startupButton.frame = NSMakeRect(575, 122, 160, 34);
    [self.window.contentView addSubview:self.startupButton];
-   NSButton *admin = [NSButton buttonWithTitle:@"Admin Info…" target:self action:@selector(showAccounts:)];
-   admin.frame = NSMakeRect(24, 35, 245, 36);
-   [self.window.contentView addSubview:admin];
-   NSButton *environment = [NSButton buttonWithTitle:@"R Environment…" target:self action:@selector(showEnvironment:)];
-   environment.frame = NSMakeRect(285, 35, 250, 36);
-   [self.window.contentView addSubview:environment];
+   self.sectionSelector = [[NSSegmentedControl alloc] initWithFrame:NSMakeRect(24, 70, 712, 32)];
+   self.sectionSelector.segmentCount = 2;
+   [self.sectionSelector setLabel:@"Admin Info" forSegment:0];
+   [self.sectionSelector setLabel:@"R Environment" forSegment:1];
+   self.sectionSelector.target = self;
+   self.sectionSelector.action = @selector(sectionChanged:);
+   self.sectionSelector.selectedSegment = -1;
+   [self.window.contentView addSubview:self.sectionSelector];
+   self.panelHost = [[NSView alloc] initWithFrame:NSMakeRect(24, 8, 712, 0)];
+   self.panelHost.hidden = YES;
+   self.panelHost.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+   [self.window.contentView addSubview:self.panelHost];
    [self refreshStatus];
    [NSTimer scheduledTimerWithTimeInterval:2.0 target:self selector:@selector(refreshStatus) userInfo:nil repeats:YES];
    [self.window center];
+   [self showPanel:-1];
    [self.window makeKeyAndOrderFront:nil];
    [NSApp activateIgnoringOtherApps:YES];
 
@@ -213,7 +251,7 @@ static void installMenus(ServerAppDelegate *delegate)
 
    NSMenuItem *helpItem = [NSMenuItem new];
    NSMenu *helpMenu = [[NSMenu alloc] initWithTitle:@"Help"];
-   NSMenuItem *accounts = [helpMenu addItemWithTitle:@"Admin Info…" action:@selector(showAccounts:) keyEquivalent:@""];
+   NSMenuItem *accounts = [helpMenu addItemWithTitle:@"Admin Info" action:@selector(showAccounts:) keyEquivalent:@""];
    accounts.target = delegate;
    helpItem.submenu = helpMenu;
    [menuBar addItem:helpItem];

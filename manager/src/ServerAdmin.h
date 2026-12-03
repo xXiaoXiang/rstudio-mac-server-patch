@@ -4,5 +4,5 @@
 
 NSString *RStudioValidateNetwork(NSString *address, NSString *port);
 
-@interface ServerAccountsController : NSWindowController <NSTextFieldDelegate>
+@interface ServerAccountsController : NSViewController <NSTextFieldDelegate>
 @end
